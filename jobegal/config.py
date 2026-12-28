@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from jobegal.intelligence.policy import Policy
+
 
 class FreeGrant(BaseModel):
     """Manual account check, valid only for a dedicated non-billable quota."""
@@ -23,6 +25,7 @@ class FreeGrant(BaseModel):
 
 
 class Settings(BaseSettings):
+    intelligence: Policy = Field(default_factory=Policy)
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

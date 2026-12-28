@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -77,6 +77,16 @@ def link_list(items, issues, target):
     return links
 
 
+def publication(value):
+    """Carry only explicit ISO publication dates, never infer them from crawl times."""
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T.*)?", value):
+        try:
+            return date.fromisoformat(value[:10]).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
 def parse(op, data, target):
     if not isinstance(data, dict) or data.get("success") is False:
         raise ValueError
@@ -130,7 +140,14 @@ def parse(op, data, target):
                                 dict(url=url, title=brand, text=brand + " " + url)
                             )
                     else:
-                        rows.append(dict(url=url, title=title, text=item["snippet"]))
+                        rows.append(
+                            dict(
+                                url=url,
+                                title=title,
+                                text=item["snippet"],
+                                published=publication(item.get("date")),
+                            )
+                        )
                     continue
                 if op == "fetch":
                     url = item["url"]
@@ -170,6 +187,12 @@ def parse(op, data, target):
                     dict(
                         url=canonical(url),
                         requested_url=target,
+                        published=publication(
+                            item.get("published_date")
+                            if op == "fetch"
+                            else meta.get("article:published_time")
+                            or meta.get("publishedTime")
+                        ),
                         title=title or "",
                         text=content,
                         links=link_list(item.get("links", []), issues, target),
@@ -258,7 +281,7 @@ class Gateway:
         self.disabled = set()
         self.denied_sites = set()
 
-    async def get(self, op, target, page=0):
+    async def get(self, op, target, page=0, *, cache_scope="v2", minimize=None):
         provider = service(op)
         cfg = self.settings
         db = self.db
@@ -274,7 +297,7 @@ class Gateway:
         grant = cfg.free_grants.get(provider)
         digest = hashlib.sha256(
             json.dumps(
-                ["v2", grant.account if grant else None, op, target, page]
+                [cache_scope, grant.account if grant else None, op, target, page]
             ).encode()
         ).hexdigest()
         cached = db.scalar(
@@ -370,6 +393,8 @@ class Gateway:
                         self.disabled.add(provider)
                         raise ValueError
                 rows = parse(op, data, target)
+                if minimize is not None:
+                    rows = minimize(rows)
                 item.payload = json.dumps(rows)
                 if key.get_secret_value() in item.payload:
                     item.payload = None

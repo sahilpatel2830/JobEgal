@@ -1,6 +1,6 @@
 # Architecture
 
-JobEgal is a personal Python package with three local entry points including the manual discovery CLI. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
+JobEgal is a personal Python package with four local entry points including manual discovery and intelligence CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
 
 ## Persistence
 
@@ -33,3 +33,18 @@ The original jobegal/modules protocols describe future boundaries. The eight emp
 share the planner and evidence processing implementation instead of requiring separate network clients.
 Brave Search and Gemini remain protocols in contracts.py. Jobs, ATS adapters, CV matching and
 applications remain outside this phase.
+
+## Employer intelligence
+
+Revision 0004 adds four tables. A company owns deduplicated hiring_signals and one current
+company_intelligence assessment. Each signal has signal_sources observations linked to an
+intelligence_scan_history row. That row shares a scan_history parent with api_usage.
+Foreign keys and unique constraints prevent duplicate assessments, duplicate event fingerprints per
+category and employer, or repeated observations for a single source and event in one scan.
+
+The intelligence CLI reads existing companies, runs the shared discovery gateway under the same
+SQLite file lock, and records a task cursor atomically with its observations and score. The gateway
+commits conservative quota reservations before dispatch. Intelligence requests use an employer-specific
+cache namespace because their stored responses contain only selected organizational excerpts and links.
+The Streamlit projections reevaluate freshness without starting a scan or updating stored rows.
+Career candidates reuse career_pages. No job rows are created. See [intelligence](intelligence.md).

@@ -1,8 +1,8 @@
 # JobEgal development
 
 - Keep the single-user modular monolith on Python 3.12. Work in the existing checkout.
-- Stop at Phase 2 until the owner approves further work. Keep unfinished integrations as typed protocols.
-- Use explicit on-demand actions only. Never schedule jobs or use unverified or paid endpoints in Phase 2.
+- Stop at Phase 3 until the owner approves further work. Keep unfinished integrations as typed protocols.
+- Use explicit on-demand actions only. Never schedule jobs or use unverified or paid endpoints in Phase 3.
 - Respect site terms, robots policies, rate limits and access controls. Never bypass authentication or restrictions.
 - Never fabricate employers or openings. Preserve evidence and distinguish leads from verified vacancies.
 - Never commit credentials, private CVs, local databases or logs. Log fixed event names without payloads.

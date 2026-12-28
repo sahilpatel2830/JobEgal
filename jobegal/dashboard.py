@@ -6,12 +6,13 @@ from sqlalchemy.orm import Session
 from jobegal.config import Settings
 from jobegal.db import make_engine
 from jobegal.discovery.report import report
+from jobegal.intelligence.report import report as intelligence_report
 from jobegal.logging_config import application_logger
 from jobegal.models import Company, Job, ScanHistory
 
 st.set_page_config(page_title="JobEgal", page_icon="🔎")
 st.title("JobEgal")
-st.caption("Personal job discovery  ·  Phase 2")
+st.caption("Personal job discovery  ·  Phase 3")
 settings = Settings()
 engine = make_engine(settings)
 try:
@@ -22,6 +23,7 @@ try:
         ]
         with Session(conn) as db:
             tables, remaining = report(db, settings.budget_usd)
+            research = intelligence_report(db, settings.intelligence)
 except SQLAlchemyError:
     application_logger().warning("dashboard.database_unavailable")
     st.error("Cannot load the database. Check JOBEGAL_DB and run alembic upgrade head.")
@@ -33,6 +35,16 @@ else:
     if not any(counts):
         st.info("No records yet. Start an on-demand discovery run from the CLI.")
     st.write(f"Remaining monthly budget · USD {remaining:,.2f}")
+    st.subheader("Employer intelligence")
+    st.caption(
+        "Research priorities reflect public signals. They do not confirm open vacancies or measure CV fit."
+    )
+    view = st.selectbox("Intelligence view", list(research))
+    if research[view]:
+        st.dataframe(research[view], hide_index=True)
+    else:
+        st.caption("No observations for this view.")
+    st.subheader("Discovery and usage")
     for tab, (label, rows) in zip(st.tabs(list(tables)), tables.items(), strict=True):
         with tab:
             if rows:
