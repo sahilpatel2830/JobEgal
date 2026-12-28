@@ -1,8 +1,22 @@
 # JobEgal
 
 A personal workspace for finding software engineering and AI opportunities beyond job portals.
-Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
-Employer discovery records employers and evidence only. Phase 4 separately extracts unverified listings.
+The unified workflow runs on demand in one local process with SQLite. Live discovery
+accuracy and release readiness still require [owner validation](docs/final-validation.md).
+Follow [Ubuntu installation, CLI and recovery](docs/installation.md) first.
+
+```sh
+python -m jobegal doctor
+python -m jobegal scan quick --profile examples/search.json --dry-run
+python -m jobegal scan maximum --fixture examples/offline.json
+python -m streamlit run jobegal/dashboard.py --server.address 127.0.0.1
+```
+
+The fixture uses a temporary database. Real scans default to offline evidence and zero
+requests. The [architecture](docs/architecture.md) describes orchestration, source
+coverage, worker controls and benchmarks. Synthetic dashboard screenshots show the
+[overview](docs/screenshots/overview.png), [controls](docs/screenshots/discover.png)
+and [recommendations](docs/screenshots/recommendations.png).
 
 ## Match private CV versions
 
@@ -11,16 +25,16 @@ Phase 6 uses canonical vacancies from the same database. See [offline matching](
 
 ## Review vacancies
 
-Run migrations through 0006. Preview the selection with
+Run migrations through head. Preview the selection with
 `python -m jobegal.verification quick --dry-run`. The [verification guide](docs/verification.md)
 covers manual scans, evidence imports, reversible consolidation and the canonical read interface.
-Direct and provider request limits default to zero. Keep live testing deferred through Phase 7.
+Direct and provider request limits default to zero. Keep live testing deferred pending approval.
 
 ## Discover vacancies
 
 After migrations, preview the queue with `python -m jobegal.vacancies quick --dry-run`.
 See [vacancy discovery](docs/vacancies.md) for offline imports, permissions, limits and ATS support.
-Live tests remain deferred through Phase 7.
+Live tests remain deferred pending approval.
 
 ## Assess employers already discovered
 

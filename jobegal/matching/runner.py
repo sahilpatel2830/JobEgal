@@ -3,9 +3,7 @@
 import json
 import time
 from itertools import batched
-from uuid import uuid4
 
-from filelock import FileLock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -22,6 +20,7 @@ from jobegal.models import (
     ScanHistory,
 )
 from jobegal.verification.report import canonical_vacancies
+from jobegal.workflow import context
 
 from .profiles import Candidate, Preferences, normalize
 from .requirements import extract_requirements
@@ -29,7 +28,7 @@ from .score import match
 from .skills import RELATED, TAX, VECTORS, dump, fingerprint
 
 VERSION = fingerprint(
-    ["matching-v2", TAX, [sorted(g) for g in RELATED], sorted(VECTORS)]
+    ["matching-v3", TAX, [sorted(g) for g in RELATED], sorted(VECTORS)]
 )
 
 
@@ -60,6 +59,7 @@ def job_ids(db, company=None, job=None, role=None, location=None, status=None):
         )
     if company:
         stmt = stmt.where(Job.company_id == company)
+    stmt = context.employer_scope(stmt, Job.company_id)
     return list(db.scalars(stmt.order_by(Job.updated_at.desc(), Job.id)))
 
 
@@ -139,10 +139,11 @@ def run(
     deadline = time.monotonic() + duration
     try:
         with (
-            FileLock(str(cfg.jobegal_db.resolve()) + ".lock", timeout=0),
+            context.lock(str(cfg.jobegal_db.resolve()) + ".lock", timeout=0),
             Session(engine, expire_on_commit=False) as db,
         ):
             if run_id:
+                context.guard_resume(db, run_id)
                 scan = db.scalar(
                     select(ScanHistory).filter_by(module="matching", run_key=run_id)
                 )
@@ -171,7 +172,7 @@ def run(
                 )
                 scan = ScanHistory(
                     module="matching",
-                    run_key=uuid4().hex,
+                    run_key=context.scan_key(),
                     status="running",
                     checkpoint=dump(state),
                 )
@@ -207,6 +208,7 @@ def run(
                         state["cursor"] < len(state["ids"])
                         and state["processed"] < state["limit"]
                     ):
+                        context.checkpoint()
                         if time.monotonic() >= deadline:
                             raise TimeoutError
                         group = state["ids"][state["cursor"] : state["cursor"] + 100]

@@ -122,8 +122,18 @@ def salary_check(pay, prefs):
         not pay
         or pay.get("ambiguous")
         or not all(expected)
-        or tuple(pay.get(k) for k in ("currency", "period", "basis")) != expected
+        or pay.get("currency") != expected[0]
+        or pay.get("basis") != expected[2]
         or pay.get("max") is None
     ):
         return "incomparable"
-    return "below" if pay["max"] < prefs.minimum_salary else "compatible"
+    ceiling, minimum = pay["max"], prefs.minimum_salary
+    if pay.get("period") != expected[1]:
+        if not prefs.annualize_salary or {pay.get("period"), expected[1]} != {
+            "annual",
+            "monthly",
+        }:
+            return "incomparable"
+        ceiling *= 12 if pay["period"] == "monthly" else 1
+        minimum *= 12 if expected[1] == "monthly" else 1
+    return "below" if ceiling < minimum else "compatible"

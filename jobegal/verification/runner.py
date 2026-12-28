@@ -2,10 +2,8 @@
 
 import asyncio
 import json
-from uuid import uuid4
 
 import httpx
-from filelock import FileLock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +18,7 @@ from jobegal.models import (
     VacancyScan,
 )
 from jobegal.vacancies.public import PublicGateway, pinned_client, resolve
+from jobegal.workflow import context
 
 from .duplicates import CandidateIndex, rebuild, record_pairs
 from .evidence import Document, collect, event
@@ -41,6 +40,7 @@ def plan(db, mode, records, limit, job, company, location, ats, status, due_only
     ):
         if value is not None:
             q = q.where(attr == value)
+    q = context.employer_scope(q, Job.company_id)
     if location:
         q = q.where(
             Job.location.icontains(location, autoescape=True)
@@ -129,6 +129,7 @@ async def execute(db, cfg, scan, ledger, state, transport, resolver):
     blocks = (
         CandidateIndex(db, ids, cfg.verification)
         if mode in {"deduplicate", "maximum"}
+        and not (context.active.get() and mode == "maximum")
         else None
     )
     if blocks:
@@ -147,6 +148,7 @@ async def execute(db, cfg, scan, ledger, state, transport, resolver):
         )
         gateway = Gateway(db, cfg, scan, client, state["api"])
         for index in range(ledger.visited, len(ids)):
+            context.checkpoint()
             await asyncio.sleep(0)
             j = db.get(Job, ids[index])
             if mode != "deduplicate":
@@ -221,10 +223,11 @@ async def run(
     engine = make_engine(cfg)
     try:
         with (
-            FileLock(str(cfg.jobegal_db.resolve()) + ".lock", timeout=0),
+            context.lock(str(cfg.jobegal_db.resolve()) + ".lock", timeout=0),
             Session(engine, expire_on_commit=False) as db,
         ):
             if run_id:
+                context.guard_resume(db, run_id)
                 scan = db.scalar(
                     select(ScanHistory).filter_by(module="verification", run_key=run_id)
                 )
@@ -264,7 +267,7 @@ async def run(
                     return dict(ids=ids, offline=state["offline"])
                 scan = ScanHistory(
                     module="verification",
-                    run_key=uuid4().hex,
+                    run_key=context.scan_key(),
                     checkpoint=json.dumps(state),
                     status="running",
                 )

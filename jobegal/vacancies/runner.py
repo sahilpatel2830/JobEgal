@@ -4,10 +4,8 @@ import asyncio
 import hashlib
 import json
 import time
-from uuid import uuid4
 
 import httpx
-from filelock import FileLock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -22,6 +20,7 @@ from jobegal.models import (
     ScanHistory,
     VacancyScan,
 )
+from jobegal.workflow import context
 
 from . import browser
 from .ats import ADAPTERS, Batch, detect, tenant
@@ -333,6 +332,7 @@ def process(db, company, page, task, batch, url, record, state, deadline):
 
 async def execute(db, state, scan, run, public, gateway, deadline):
     while state["cursor"] < len(state["tasks"]):
+        context.checkpoint()
         await asyncio.sleep(0)
         if time.monotonic() >= deadline:
             raise TimeoutError
@@ -453,11 +453,12 @@ async def run(
     engine = make_engine(settings)
     try:
         with (
-            FileLock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
+            context.lock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
             Session(engine, expire_on_commit=False) as db,
         ):
             db.info["settings"] = settings
             if mode == "resume":
+                context.guard_resume(db, run_id)
                 scan = db.scalar(
                     select(ScanHistory).filter_by(run_key=run_id, module="vacancies")
                 )
@@ -487,7 +488,7 @@ async def run(
                 )
                 if dry_run:
                     return dict(plan=state["tasks"], limits=limits)
-                scan = ScanHistory(module="vacancies", run_key=uuid4().hex)
+                scan = ScanHistory(module="vacancies", run_key=context.scan_key())
                 db.add(scan)
                 db.flush()
                 history = VacancyScan(scan_id=scan.id, mode=mode)

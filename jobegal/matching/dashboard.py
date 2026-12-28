@@ -89,30 +89,35 @@ def manage(db):
     return {k: names[k] for k, (p, v) in lookup.items() if not p.archived}
 
 
-def results(rows):
-    minimum = st.slider("Minimum match score", 0, 100, 0)
-    rows = [r for r in rows if r["score"] >= minimum]
-    for key in ["category", "title", "location", "employer", "status"]:
-        choice = st.multiselect(
-            "Match filter · " + key, sorted({r[key] for r in rows if r[key]})
-        )
-        if choice:
-            rows = [r for r in rows if r[key] in choice]
-    best = st.multiselect(
-        "Recommended CV IDs", sorted({v for r in rows for v in r["versions"]})
-    )
-    if best:
-        rows = [r for r in rows if set(best) & set(r["versions"])]
-    missing = st.text_input("Required skill gap").casefold()
-    if missing:
-        rows = [
-            r
-            for r in rows
-            if any(
-                g["kind"] == "required" and missing in g["skill"].casefold()
-                for g in r["comparisons"][r["versions"][0]]["gaps"]
+def results(rows, prefix=""):
+    with st.expander("Filter matches"):
+        minimum = st.slider("Minimum match score", 0, 100, 0, key=prefix + "score")
+        rows = [r for r in rows if r["score"] >= minimum]
+        for key in ["category", "title", "location", "employer", "status"]:
+            choice = st.multiselect(
+                "Match filter · " + key,
+                sorted({r[key] for r in rows if r[key]}),
+                key=prefix + key,
             )
-        ]
+            if choice:
+                rows = [r for r in rows if r[key] in choice]
+        best = st.multiselect(
+            "Recommended CV IDs",
+            sorted({v for r in rows for v in r["versions"]}),
+            key=prefix + "best",
+        )
+        if best:
+            rows = [r for r in rows if set(best) & set(r["versions"])]
+        missing = st.text_input("Required skill gap", key=prefix + "missing").casefold()
+        if missing:
+            rows = [
+                r
+                for r in rows
+                if any(
+                    g["kind"] == "required" and missing in g["skill"].casefold()
+                    for g in r["comparisons"][r["versions"][0]]["gaps"]
+                )
+            ]
     if not rows:
         st.caption("No current results for this selection. Run matching after changes.")
         return
@@ -126,13 +131,39 @@ def results(rows):
             for r in rows
         ],
         hide_index=True,
-        column_config={"application_url": st.column_config.LinkColumn()},
+        column_order=[
+            "rank",
+            "title",
+            "employer",
+            "location",
+            "score",
+            "coverage",
+            "versions",
+            "application_url",
+            "status",
+            "matched_required",
+            "missing_skills",
+            "experience",
+            "location_fit",
+            "warnings",
+            "last_verified",
+        ],
+        column_config={
+            "application_url": st.column_config.LinkColumn(
+                "Application", display_text="Open"
+            ),
+            "versions": "CVs",
+            "score": "Fit",
+            "coverage": "Coverage",
+            "rank": "Rank",
+        },
     )
     key = st.selectbox(
-        "Compare scores and evidence",
+        "Compare scores and evidence" if not prefix else "Recommendation evidence",
         range(len(rows)),
         format_func=lambda i: f"{rows[i]['job']} · {rows[i]['title']}",
     )
+    st.text(rows[key]["explanation"])
     st.caption("Component point differences relative to the recommended version")
     st.json(rows[key]["differences"])
     st.json(rows[key]["comparisons"])
@@ -140,7 +171,12 @@ def results(rows):
     st.write("Recurring skill gaps · top CV per non-excluded vacancy")
     st.dataframe(gaps(rows), hide_index=True)
     for fmt in ("csv", "json"):
-        st.download_button("Export " + fmt.upper(), export(rows, fmt), "matches." + fmt)
+        st.download_button(
+            "Export " + fmt.upper(),
+            export(rows, fmt),
+            "matches." + fmt,
+            key=prefix + fmt,
+        )
 
 
 def show(engine, cfg):

@@ -3,10 +3,8 @@
 import asyncio
 import json
 import time
-from uuid import uuid4
 
 import httpx
-from filelock import FileLock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,10 +14,12 @@ from jobegal.discovery.strategies import canonical, host
 from jobegal.models import (
     ApiUsage,
     Company,
+    CompanyIntelligence,
     CompanySource,
     IntelligenceScan,
     ScanHistory,
 )
+from jobegal.workflow import context
 
 from .classify import Document, belongs, careers, extract, individual_role, mentions
 from .store import assess, observe
@@ -100,6 +100,10 @@ def build(
     # Exact IDs on imports prevent accidental enrichment of unrelated employers.
     if documents:
         query = query.where(Company.id.in_({d.company_id for d in documents}))
+    if context.active.get():
+        query = query.outerjoin(CompanyIntelligence).order_by(
+            CompanyIntelligence.updated_at.asc().nulls_first()
+        )
     selected = db.scalars(query.order_by(Company.id).limit(limit)).all()
     if not selected and (companies or documents):
         raise ValueError("No matching employers")
@@ -183,6 +187,7 @@ async def execute(gateway, detail, state, deadline):
     db = gateway.db
     settings = gateway.settings
     while state["cursor"] < len(state["tasks"]):
+        context.checkpoint()
         await asyncio.sleep(0)
         if time.monotonic() >= deadline:
             raise TimeoutError
@@ -296,10 +301,11 @@ async def run(
     engine = make_engine(settings)
     try:
         with (
-            FileLock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
+            context.lock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
             Session(engine, expire_on_commit=False) as db,
         ):
             if mode == "resume":
+                context.guard_resume(db, run_id)
                 scan = db.scalar(
                     select(ScanHistory).filter_by(module="intelligence", run_key=run_id)
                 )
@@ -327,7 +333,7 @@ async def run(
                         "max_api_calls": calls,
                     }
                 state = dict(tasks=tasks, cursor=0, calls=calls, errors=[])
-                scan = ScanHistory(module="intelligence", run_key=uuid4().hex)
+                scan = ScanHistory(module="intelligence", run_key=context.scan_key())
                 db.add(scan)
                 db.flush()
                 detail = IntelligenceScan(scan_id=scan.id, mode=mode)

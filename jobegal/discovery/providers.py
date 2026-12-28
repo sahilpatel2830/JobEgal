@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 
 from jobegal.logging_config import application_logger
 from jobegal.models import ApiUsage
+from jobegal.workflow import context
 
 from .strategies import brand_matches, canonical, host
 
@@ -205,7 +206,8 @@ def parse(op, data, target):
     return rows + issues
 
 
-def allowance(settings, session, provider, op):
+def allowance(settings, session, provider, op, *, remaining=False):
+    balances = []
     grant = settings.free_grants.get(provider)
     utc = datetime.now(UTC)
     if (
@@ -252,9 +254,10 @@ def allowance(settings, session, provider, op):
             if grant.confirmed_at.astimezone(UTC).replace(tzinfo=None) < start:
                 raise Blocked("new quota period requires confirmation")
             usage = usage.where(ApiUsage.created_at >= start)
-        if (session.scalar(usage) or 0) + credits > limit:
+        balances.append(limit - (session.scalar(usage) or 0))
+        if balances[-1] < credits:
             raise Blocked("free quota exhausted")
-    return credits
+    return (credits, min(balances)) if remaining else credits
 
 
 def retry_seconds(value):
@@ -310,7 +313,14 @@ class Gateway:
             .order_by(ApiUsage.id.desc())
         )
         self.checked = now().isoformat()
-        if cached:
+        if context.active.get() and not getattr(
+            cfg,
+            {"search": "tinysearch_enabled", "fetch": "tinyfetch_enabled"}.get(
+                op, "firecrawl_enabled"
+            ),
+        ):
+            raise Blocked("disabled")
+        if cached and context.cache_enabled():
             self.checked = cached.created_at.isoformat()
             return json.loads(cached.payload)
         if not getattr(
@@ -326,6 +336,8 @@ class Gateway:
         if provider in self.disabled:
             raise Blocked("provider suspended")
         for attempt in range(3):
+            if not context.provider_allowed(db, provider):
+                raise Blocked("workflow quota or suspension")
             calls = db.scalar(
                 select(func.count())
                 .select_from(ApiUsage)
@@ -424,6 +436,9 @@ class Gateway:
                 retry = not isinstance(exc, httpx.ProxyError)
             except (KeyError, TypeError, ValueError, IndexError, AttributeError):
                 item.outcome = "invalid response"
+            if context.active.get() and (retry or item.outcome == "invalid response"):
+                item.outcome = "uncertain"
+                retry = False
             db.commit()
             log.warning(f"discovery.{op}.failed")
             if not retry or attempt == 2:

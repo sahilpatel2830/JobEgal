@@ -11,6 +11,7 @@ from sqlalchemy import select
 from jobegal.discovery.providers import now
 from jobegal.models import Assessment, CompanyIntelligence, JobMatch
 from jobegal.verification.lifecycle import ACTIVE, CLOSED
+from jobegal.workflow.context import checkpoint
 
 from .runner import batch, job_ids, selection
 
@@ -79,6 +80,7 @@ def recommend(db, versions=(), minimum=0):
     )
     rows = []
     for group in batched(job_ids(db), 100):
+        checkpoint()
         for r, _, q, results in batch(db, group, ids):
             if not all(results.values()):
                 continue
