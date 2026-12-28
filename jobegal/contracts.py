@@ -1,7 +1,7 @@
 """Values exchanged across planned module boundaries."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 
 @dataclass(frozen=True)
@@ -38,3 +38,11 @@ class Verification:
 class Match:
     score: int
     rationale: str
+
+
+class BraveSearch(Protocol):
+    async def search(self, query: str, page: int) -> list[dict]: ...
+
+
+class Gemini(Protocol):
+    async def classify(self, public_evidence: str) -> str | None: ...

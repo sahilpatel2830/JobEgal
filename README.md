@@ -1,7 +1,22 @@
 # JobEgal
 
 A personal workspace for finding software engineering and AI opportunities beyond job portals.
-Phase 1 provides a local database, health API and read-only dashboard. It contains no employer or vacancy data and runs no discovery.
+Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
+Discovery records employers and evidence only. It never infers vacancies or hiring status.
+
+## Discover employers
+
+After installation and migration, preview the query plan with no writes or requests.
+
+```sh
+python -m jobegal.discovery quick --dry-run
+python -m jobegal.discovery deep --dry-run
+python -m jobegal.discovery maximum --dry-run
+```
+
+Read the [discovery guide](docs/discovery.md) before enabling providers. With default settings
+network operations are disabled and a run reports the skipped sources. You can process reviewed
+public records locally with `python -m jobegal.discovery quick --offline --records data/public.jsonl`.
 
 ## Run locally
 
@@ -26,7 +41,7 @@ python -m streamlit run jobegal/dashboard.py
 Open http://127.0.0.1:8501 in your browser. Expect three zero counts on a new database.
 Stop each process with Ctrl+C. Either can run independently. Windows users can activate with
 `.venv\Scripts\Activate.ps1` in PowerShell. For runtime only, use requirements.txt.
-Playwright browser binaries are unnecessary in Phase 1.
+Playwright browser binaries are unnecessary for employer discovery.
 
 ## Configuration
 
@@ -35,8 +50,9 @@ Shell variables take precedence. JOBEGAL_DB points to a local SQLite file (defau
 Use an existing writable parent directory and run migrations against the same path before startup.
 Back up the file with services stopped before upgrades. Downgrading to base deletes the tables.
 
-Keep keys blank. PAID_API_ENABLED defaults to false and BUDGET_USD to zero.
-Even changing these cannot trigger provider requests in Phase 1. No scheduler runs.
+Keys are optional. PAID_API_ENABLED defaults to false and BUDGET_USD to zero.
+Phase 2 blocks all paid requests even if these settings change. The CLI requires separate
+operation switches and a current confirmed free allowance for provider requests.
 
 ## Verify
 

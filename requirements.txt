@@ -7,3 +7,6 @@ pydantic-settings==2.16.4
 httpx==0.29.0
 beautifulsoup4==4.15.0
 playwright==1.66.1
+filelock==4.7.0
+RapidFuzz==4.0.1
+tldextract==5.4.0

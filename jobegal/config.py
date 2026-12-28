@@ -1,8 +1,20 @@
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class FreeGrant(BaseModel):
+    """Manual account check, valid only for a dedicated non-billable quota."""
+
+    confirmed_at: AwareDatetime
+    expires_at: AwareDatetime
+    hard_free_cap: Literal[True]
+    available: int = Field(ge=0)
+    max_credits: dict[str, int]
+    price_usd: Decimal = Field(ge=0)
 
 
 class Settings(BaseSettings):
@@ -19,3 +31,8 @@ class Settings(BaseSettings):
     firecrawl_api_key: SecretStr | None = None
     brave_search_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    tinysearch_enabled: bool = False
+    tinyfetch_enabled: bool = False
+    firecrawl_enabled: bool = False
+    permitted_sites: list[str] = []
+    free_grants: dict[str, "FreeGrant"] = {}
