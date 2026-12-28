@@ -7,6 +7,28 @@ service receives data. No model is downloaded. Use an encrypted private volume w
 restricted permissions. SQLite content, labels, skills and evidence are sensitive and
 are not encrypted by the application. Keep files under ignored private/ or outside Git.
 
+### Privacy boundary
+
+Run Streamlit from this repository with its loopback, CORS and XSRF defaults.
+Keep Uvicorn on 127.0.0.1. There is no user authentication or tenant isolation.
+Anyone reaching the dashboard can read or change candidate records. Do not expose it
+through a public bind, preview or reverse proxy. The matching API is an in-process
+Python interface for trusted callers with database access. The HTTP health endpoint
+does not serve candidate data. Do not log exception objects, validation details or
+SQL parameters. Treat local exports as sensitive even though the CSV writer quotes
+cells and prefixes potential spreadsheet formulas.
+
+The parser passes document bytes in memory through pipes without staging files.
+The upload widget and editor are reset on dashboard deletion. Close other sessions,
+discard any application-held objects and remove originals and downloads separately.
+Logical deletion removes revision evidence and historical matches, redacts affected
+checkpoints and leaves vacancy-only requirement caches and other profiles intact.
+SQLite secure_delete is enabled on application connections. This does **not**
+guarantee forensic erasure. SQLite files, WAL and journal files, browser memory,
+snapshots, SSD blocks and backups can retain content. Encrypt the storage and
+backups, restrict access and expire backup copies under a retention policy.
+Restores can reintroduce deleted profiles.
+
 ## Manual commands
 
 Use the existing environment and migration 0007. The commands below document future
@@ -62,6 +84,8 @@ Example synthetic candidate JSON:
   "titles": ["Backend Engineer"],
   "years": 3,
   "relevant": {"backend": 2},
+  "technology_years": {"Python": 2, "GenAI": 1},
+  "industry_years": {"banking": 1},
   "skills": ["Postgres"],
   "projects": ["Built Python APIs with Django"],
   "employment": ["Backend Engineer 2022-01 to 2023-12"]
@@ -85,14 +109,32 @@ source provenance remain visible. Complex mixed expressions and unrecognized man
 terms may need manual interpretation. Professional keywords and explicit qualifications
 are used for matching. No demographic fields are requested.
 
+Each duration is retained in `experience_requirements` with scope, bounds, source
+clause, field and provenance. Read `experience_evidence` for the corresponding
+candidate value, source and credit. Only explicit technology and industry durations
+count for those scopes. Neither total years nor a technology mention establishes
+tenure. Legacy minimum and maximum are summary fields. Matching evaluates the
+individual rules and checks preferred ranges only against total experience.
+Conflicting aliases, unsupported scopes and missing mandatory durations need review.
+
+Adjacent OR choices form one group. For example, Python and either AWS or Azure
+requires Python plus one cloud. Parentheses support nested alternatives through
+bounded expansion into groups. Use explicit parentheses for ambiguous precedence.
+Unknown mandatory clauses and contradictory skill cues are retained for review.
+Optional uncertainties are separate. Check unfamiliar terminology, compound clauses,
+ambiguous scope and extracted CV years manually before relying on a recommendation.
+
 ## Scoring and ranking
 
 Preferences in profiles.py accept the optional [example](../examples/backend-ai.json).
 Configure titles, role families, locations, arrangements, employment, industries,
 excluded_industries, excluded_employers, minimum_salary, currency, relocate, experience,
-mandatory and preferred technologies, minimum_score, weights and bands. Salary is
-compared only with a numeric ceiling in the configured currency. Check units manually.
-Missing compensation never implies a salary failure.
+mandatory and preferred technologies, minimum_score, weights and bands. Set minimum_salary in
+base currency units with currency, salary_period (annual, monthly or hourly) and
+salary_basis (CTC, gross or take-home). For example, 9 LPA CTC corresponds to
+900000 INR annual CTC. Only a known ceiling on the same basis, currency and period
+can fail a threshold. No exchange rates, annualization or deductions are assumed.
+Ambiguous or absent pay goes to review when a threshold is configured.
 
 | Component | Default | Interpretation |
 | --- | ---: | --- |
@@ -100,25 +142,34 @@ Missing compensation never implies a salary failure.
 | Preferred skills | 10 | Separate mean over desirable groups |
 | Experience | 20 | Range check with role-specific evidence for scoped requirements |
 | Role | 15 | Title, role family and seniority compatibility |
-| Projects | 10 | Shared technical and work vocabulary divided by the smaller set size |
+| Projects | 10 | Shared technical and work vocabulary divided by the smaller set size with a minimum divisor of three |
 | Location | 10 | Mean of requested geography and work arrangement checks |
 
 A demonstrated mention receives 1, a listed mention 0.75 and a related technology
 0.25. A missing named skill with other CV evidence receives zero. Alternatives count
-once. Unknown components get 35% of their weight and zero coverage. Coverage is the
+once. Unknown components receive zero coverage. The configurable
+`unknown_credit` defaults to 0.35 for continuity and accepts 0 through 0.49.
+Use zero for strict scoring. Missing from recognized skills and insufficient CV
+evidence are distinct observations. Neither establishes that the candidate lacks
+a required skill. Both hold mandatory matches for review. Coverage is the
 weighted share of assessed evidence. The 90/80/70/50 thresholds are configurable.
 These heuristics do not predict interviews. Uncertain mandatory evidence is visible
 and holds a recommendation for review. Confirmed failures take precedence over scores.
 
-Choose each CV independently by absence of failures, absence of mandatory warnings,
-score, coverage and preference count. Preserve all ties and display per-component
+Evaluate each CV independently, then prefer Actionable over Review over Excluded.
+Within a category prefer no mandatory warnings, then score, coverage and preference
+count. Each comparison includes eligibility and eligibility_reasons. Preserve all ties and display per-component
 differences. The gap report uses the first tied version by ID, counts each vacancy
 once per skill or alternative group and weights required gaps twice as heavily.
 
 Sort actionable, review and excluded groups separately. Closed, expired, rejected,
 conflicting and confirmed ineligible items cannot be actionable. Require active status,
 a Phase 5 link, at least 70% coverage, at least 50 compatibility points and no unresolved
-warnings. Only actionable rows expose a link. Ranking uses 72% compatibility, 10% coverage,
+warnings. Only actionable rows expose a link. Phase 5 due dates are checked again at
+read time. Overdue or malformed verification dates trigger review without closing
+the vacancy or changing compatibility. Invalid or future observations earn no
+freshness bonus. A legacy verified listing without dates earns no freshness points.
+An expired form observation cannot authorize its former link. Ranking uses 72% compatibility, 10% coverage,
 8% verification confidence, up to 5 freshness points decreasing over ten days, up to
 3 preference points and up to 2 hiring-intelligence points. Hiring intelligence cannot
 establish vacancy status. CSV and JSON exports omit profile identity, CV text and rationale.
@@ -143,6 +194,10 @@ and the existing quota and budget gates. Current results require all selected ve
 to have matching fingerprints. Content, preferences, taxonomy, membership and verification
 changes invalidate stale views. Bump the algorithm version in runner.py for scoring rule
 changes. Prior results remain available through history until deletion.
+The matching-v2 fingerprint requires a fresh manual scan after upgrading. Earlier
+assessments used a summary object for experience_evidence. New results use a list
+of independent checks. Review older imported profiles and correct scoped durations
+since a rescan does not rewrite immutable CV data.
 
 ## Synthetic performance
 
@@ -152,9 +207,9 @@ three independently stored synthetic CVs produced these wall times.
 
 | Vacancies | Assessments | First maximum pass | Unchanged quick pass |
 | ---: | ---: | ---: | ---: |
-| 100 | 300 | 0.430 s | 0.193 s |
-| 1,000 | 3,000 | 3.758 s | 1.988 s |
-| 5,000 | 15,000 | 18.443 s | 10.306 s |
+| 100 | 300 | 0.485 s | 0.224 s |
+| 1,000 | 3,000 | 3.920 s | 2.062 s |
+| 5,000 | 15,000 | 19.138 s | 10.061 s |
 
 Times include canonical projection, cache lookup, scoring when needed, persistence
 and checkpoints. Fixture creation, parsing, ranking display and exports are excluded.

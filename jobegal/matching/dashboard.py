@@ -14,10 +14,20 @@ from .runner import run
 
 
 def manage(db):
+    # Rotate input widgets after deletion so a rerun cannot reuse private content.
+    generation = st.session_state.get("candidate_generation", 0)
     with st.expander("Candidate profiles and CV versions"):
-        name = st.text_input("Profile name", max_chars=80)
-        label = st.text_input("Label", max_chars=100)
-        upload = st.file_uploader("Private CV", type=["pdf", "docx", "json", "txt"])
+        name = st.text_input(
+            "Profile name", max_chars=80, key=f"candidate_name_{generation}"
+        )
+        label = st.text_input(
+            "Label", max_chars=100, key=f"candidate_label_{generation}"
+        )
+        upload = st.file_uploader(
+            "Private CV",
+            key=f"candidate_upload_{generation}",
+            type=["pdf", "docx", "json", "txt"],
+        )
         if st.button("Import CV", disabled=not (upload and name)):
             if upload.size > LIMIT:
                 raise ValueError
@@ -54,12 +64,17 @@ def manage(db):
             ) and st.button("Confirm deletion"):
                 remove(db, p.id)
                 db.commit()
+                st.session_state["candidate_generation"] = generation + 1
                 st.rerun()
         edited = st.text_area(
-            "Profile fields (JSON)", json.dumps(fields, indent=2), key=f"fields{key}"
+            "Profile fields (JSON)",
+            json.dumps(fields, indent=2),
+            key=f"fields{generation}_{key}",
         )
         preferences = st.text_area(
-            "Preferences (JSON)", json.dumps(prefs, indent=2), key=f"prefs{key}"
+            "Preferences (JSON)",
+            json.dumps(prefs, indent=2),
+            key=f"prefs{generation}_{key}",
         )
         if st.button("Save new version"):
             correct(

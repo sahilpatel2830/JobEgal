@@ -1,7 +1,9 @@
 import csv
 import io
 import json
+import re
 from collections import defaultdict
+from datetime import UTC, datetime
 from itertools import batched
 
 from sqlalchemy import select
@@ -22,7 +24,52 @@ def history(db, version):
     ).all()
 
 
+def timestamp(value):
+    try:
+        dt = datetime.fromisoformat(str(value))
+        return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else dt
+    except (ValueError, OverflowError):
+        return None
+
+
+def availability(row, clock):
+    reasons = []
+    if row["status"] not in ACTIVE:
+        reasons.append(row["status"])
+    if not row["application_url"]:
+        reasons.append("No authorized application URL")
+    due = timestamp(row.get("due"))
+    if row.get("due") is not None and (not due or due <= clock):
+        reasons.append("Verification overdue or invalid")
+    dates = [
+        timestamp(row[k])
+        for k in ("last_verified", "last_listed")
+        if row.get(k) is not None
+    ]
+    if any(not d or d > clock for d in dates):
+        reasons.append("Invalid evidence timestamp")
+        return None, reasons
+    age = (clock - dates[0]).days if dates else None
+    if row["status"] == "verified application available" and not dates:
+        reasons.append("Undated application evidence")
+    if not due and age is not None and age >= 7:
+        reasons.append("Reverification needed")
+    return age, reasons
+
+
+def eligibility(x, status, reasons):
+    if status in CLOSED | {"rejected", "conflicting evidence"} or x["failures"]:
+        return "Excluded", x["failures"] or [status]
+    concerns = reasons + x["uncertain"]
+    if x["coverage"] < 70:
+        concerns.append("Limited evidence")
+    if x["score"] < 50:
+        concerns.append("Low compatibility")
+    return ("Review" if concerns else "Actionable"), concerns
+
+
 def recommend(db, versions=(), minimum=0):
+    clock = now()
     selected = selection(db, versions)
     ids = [v.id for v in selected]
     hiring = dict(
@@ -37,10 +84,17 @@ def recommend(db, versions=(), minimum=0):
                 continue
             comparisons = {k: json.loads(m.rationale) for k, m in results.items()}
 
+            state = r["status"]
+            age, reasons = availability(r, clock)
+            for x in comparisons.values():
+                x["eligibility"], x["eligibility_reasons"] = eligibility(
+                    x, state, reasons
+                )
+
             def quality(k):
                 x = comparisons[k]
                 return (
-                    not x["failures"],
+                    {"Actionable": 2, "Review": 1, "Excluded": 0}[x["eligibility"]],
                     not x["mandatory_warnings"],
                     x["score"],
                     x["coverage"],
@@ -59,24 +113,12 @@ def recommend(db, versions=(), minimum=0):
                 }
                 for k, x in comparisons.items()
             }
-            state = r["status"]
-            if (
-                state in CLOSED | {"rejected", "conflicting evidence"}
-                or info["failures"]
-            ):
-                bucket = "Excluded"
-            elif (
-                state not in ACTIVE
-                or info["uncertain"]
-                or info["coverage"] < 70
-                or not r["application_url"]
-                or info["score"] < 50
-            ):
-                bucket = "Review"
-            else:
-                bucket = "Actionable"
-            freshness = r["last_verified"] or r["last_listed"]
-            age = (now() - freshness).days if freshness else None
+            bucket = info["eligibility"]
+            decision = " ".join(
+                f"CV {k} {x['eligibility']} ({x['score']}) "
+                + ", ".join(x["eligibility_reasons"])
+                for k, x in comparisons.items()
+            )
             potential = hiring.get(r["company_id"])
             rank = round(
                 0.72 * info["score"]
@@ -105,10 +147,10 @@ def recommend(db, versions=(), minimum=0):
                     category=bucket,
                     score=info["score"],
                     coverage=info["coverage"],
-                    rank=rank,
+                    rank=max(0, min(100, rank)),
                     versions=ties,
                     explanation=info["explanation"]
-                    + f" Top version(s) {ties} by eligibility, direct mandatory evidence, score, coverage and preferences. {state} · {bucket}.",
+                    + f" Top version(s) {ties} by eligibility, direct mandatory evidence, score, coverage and preferences. {state} · {bucket}. {decision}",
                     matched_required=", ".join(
                         c["skill"]
                         for c in info["checks"]
@@ -193,13 +235,14 @@ def export(rows, fmt):
     if fmt == "json":
         return json.dumps(safe)
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=keys)
+    writer = csv.DictWriter(out, fieldnames=keys, quoting=csv.QUOTE_ALL)
     writer.writeheader()
     for row in safe:
         writer.writerow(
             {
                 k: "'" + v
-                if isinstance(v, str) and v.lstrip().startswith(("=", "-", "+", "@"))
+                if isinstance(v, str)
+                and re.match(r"^[\s\x00-\x1f\ufeff]*[=+@-]|^[\t\r\n]", v)
                 else v
                 for k, v in row.items()
             }

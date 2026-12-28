@@ -483,8 +483,13 @@ def test_salary_and_range():
     )
     assert (r["minimum"], r["maximum"], r["salary"]["max"]) == (2, 4, 900000)
     assert evaluate(
-        prefs=dict(minimum_salary=1000000, currency="INR"),
-        description="INR 800,000 to 900,000",
+        prefs=dict(
+            minimum_salary=1000000,
+            currency="INR",
+            salary_period="annual",
+            salary_basis="CTC",
+        ),
+        description="INR 800,000 to 900,000 annual CTC",
     )["failures"]
 
 
@@ -617,3 +622,288 @@ def test_secret_guard(cfg, db, monkeypatch, tmp_path, capsys, caplog):
         main()
     assert "private-fixture-marker" not in str(capsys.readouterr()) + caplog.text
     assert db.scalar(select(Profile)) is None
+
+
+def test_independent_experience_and_sources():
+    text = (
+        "Five years of total experience, three years of backend experience, "
+        "two years of banking experience, three years of Python and one year of Generative AI experience"
+    )
+    row = dict(
+        minimum=None,
+        maximum=None,
+        description=text,
+        field_provenance={"description": "official"},
+    )
+    candidate = CV | dict(
+        years=6,
+        relevant={"backend": 4},
+        technology_years={"python": 2},
+        industry_years={"banking": 3},
+    )
+    x = evaluate(candidate, **row)
+    checks = x["experience_evidence"]
+    assert [(r["scope"], r["name"], r["actual"]) for r in checks] == [
+        ("total", "total", 6),
+        ("role", "backend", 4),
+        ("industry", "banking", 3),
+        ("technology", "Python", 2),
+        ("technology", "GenAI", None),
+    ]
+    assert all(r["provenance"] == "official" and r["text"] == text for r in checks)
+    assert x["failures"] == ["Insufficient Python experience"]
+    assert any("GenAI" in warning for warning in x["mandatory_warnings"])
+
+
+def test_scoped_experience_not_total():
+    x = evaluate(
+        CV, minimum=5, maximum=None, description="5 years of Python experience"
+    )
+    assert not x["failures"] and x["mandatory_warnings"]
+    c = parse_text(
+        "Summary: Three years of Python and one year of Generative AI experience"
+    )
+    assert c.technology_years == {"Python": 3, "GenAI": 1} and c.years is None
+
+
+@pytest.mark.parametrize(
+    "text,period,basis,amount",
+    [
+        ("8–12 LPA CTC", "annual", "ctc", 1200000),
+        ("Gross 9.5 lakh per annum", "annual", "gross", 950000),
+        ("₹80,000 per month take-home", "monthly", "take-home", 80000),
+        ("INR 1,00,000 monthly gross", "monthly", "gross", 100000),
+        ("INR 500/hour gross", "hourly", "gross", 500),
+    ],
+)
+def test_explicit_pay(text, period, basis, amount):
+    prefs = dict(
+        minimum_salary=amount + 1,
+        currency="INR",
+        salary_period=period,
+        salary_basis=basis,
+    )
+    pay = extract_requirements(BASE | dict(description=text))["salary"]
+    assert (pay["period"], pay["basis"], pay["max"]) == (period, basis, amount)
+    assert evaluate(prefs=prefs, description=text)["salary_comparison"] == "below"
+    assert (
+        evaluate(prefs=prefs | dict(minimum_salary=amount), description=text)[
+            "salary_comparison"
+        ]
+        == "compatible"
+    )
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "INR 800,000 to 900,000",
+        "₹50,000/month CTC",
+        "USD 80,000 annual CTC",
+        "9 LPA gross",
+        "9 LPA",
+        "INR 800 hourly take-home",
+        "From 8 LPA CTC",
+    ],
+)
+def test_uncertain_pay_review(description):
+    prefs = dict(minimum_salary=1000000, currency="INR")
+    for units in ({}, dict(salary_period="annual", salary_basis="CTC")):
+        x = evaluate(prefs=prefs | units, description=description)
+        assert (
+            x["salary_comparison"] == "incomparable"
+            and not x["failures"]
+            and x["uncertain"]
+        )
+
+
+def test_mixed_modalities_and_nested():
+    def groups(text):
+        return [
+            (g["kind"], g["options"])
+            for g in extract_requirements(dict(title="Engineer", description=text))[
+                "groups"
+            ]
+        ]
+
+    assert groups(
+        "Python is mandatory, while Django or FastAPI is preferred. Kubernetes is preferred but not mandatory."
+    ) == [
+        ("required", ["Python"]),
+        ("preferred", ["Django", "FastAPI"]),
+        ("preferred", ["Kubernetes"]),
+    ]
+    assert groups(
+        "Required skills:\nPython and either AWS or Azure.\nPreferred skills:\nDocker"
+    ) == [
+        ("required", ["Python"]),
+        ("required", ["AWS", "Azure"]),
+        ("preferred", ["Docker"]),
+    ]
+    assert groups("Required: Python and (Django or (FastAPI and Flask))") == [
+        ("required", ["Python"]),
+        ("required", ["Django", "FastAPI"]),
+        ("required", ["Django", "Flask"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "required",
+    [
+        "Python and COBOL",
+        "Python is mandatory. Python is not required.",
+        "Python and (Django or Flask",
+        "Python or MysteryDB",
+    ],
+)
+def test_uncertain_requirement(required):
+    x = evaluate(required=required)
+    assert x["mandatory_warnings"] and not x["failures"]
+
+
+def test_actionable_before_score_and_preference_ties(cfg, db):
+    correct(db, "A", CV, PREF | dict(minimum_salary=1))
+    for label in ("B", "C"):
+        correct(db, label, CV | dict(projects=["Python FastAPI Postgres"]), PREF)
+    correct(db, "D", CV, PREF | dict(excluded_employers=["Example Foods"]))
+    db.commit()
+    run(cfg, "maximum")
+    r = recommend(db)[0]
+    assert r["versions"] == [2, 3] and r["category"] == "Actionable"
+    assert r["comparisons"][1]["score"] > r["score"]
+    assert [r["comparisons"][i]["eligibility"] for i in range(1, 5)] == [
+        "Review",
+        "Actionable",
+        "Actionable",
+        "Excluded",
+    ]
+    assert "CV 1 Review" in r["explanation"] and "Salary" in r["explanation"]
+
+
+def test_read_time_expiry(cfg, db, monkeypatch):
+    from jobegal.matching import report
+
+    seed(db)
+    run(cfg, "maximum")
+    original = report.batch
+
+    def expired(*args):
+        for row, *rest in original(*args):
+            yield row | dict(due="2001-01-01"), *rest
+
+    monkeypatch.setattr(report, "batch", expired)
+    row = next(r for r in recommend(db) if r["job"] == 1)
+    assert (
+        row["score"] == 100
+        and row["category"] == "Review"
+        and not row["application_url"]
+    )
+    assert row["status"] == "verified listed"
+
+
+@pytest.mark.parametrize("stamp", ["2999-01-01", "broken", None, "2001-01-01"])
+def test_old_or_invalid_application(stamp):
+    from jobegal.matching.report import availability, now
+
+    age, reasons = availability(
+        dict(
+            status="verified application available",
+            application_url="https://example.com/jobs/1",
+            last_verified=stamp,
+        ),
+        now(),
+    )
+    assert reasons and (age is None or age > 7)
+
+
+def test_credit_and_generic_overlap():
+    x = evaluate(
+        {},
+        dict(unknown_credit=0),
+        minimum=None,
+        maximum=None,
+        required=None,
+        preferred=None,
+        location=None,
+        description=None,
+    )
+    assert x["coverage"] == x["score"] == 0
+    assert (
+        evaluate(CV | dict(projects=["Build"]), description="Build")["components"][
+            "projects"
+        ]["points"]
+        < 4
+    )
+    assert (
+        evaluate({})["checks"][0]["evidence_status"]
+        != evaluate(dict(skills=["Java"]))["checks"][0]["evidence_status"]
+    )
+
+
+def test_sensitive_inputs_and_exports(cfg, db):
+    for data, ext in [
+        (b'{"privateidentifier":true}', "json"),
+        (b"privateidentifier\xff", "txt"),
+    ]:
+        with pytest.raises(ValueError) as error:
+            import_cv(db, "s", "cv." + ext, data)
+        assert "privateidentifier" not in str(error.value)
+    seed(db)
+    run(cfg, "maximum")
+    for prefix in ("\ufeff =", "\t+", "\r@", "\x00-"):
+        output = export([recommend(db)[0] | dict(title=prefix + "SUM(A1)")], "csv")
+        assert "'" + prefix in output
+
+
+def test_unconfirmed_duration_aliases_and_technology():
+    for text in [
+        "Three years COBOL experience",
+        "3 years of Python or COBOL experience",
+        "3 years of Generative AI",
+    ]:
+        x = evaluate(
+            CV | dict(technology_years={"GenAI": 4, "Generative AI": 1}),
+            minimum=None,
+            maximum=None,
+            description=text,
+        )
+        assert x["mandatory_warnings"] and not x["failures"]
+
+
+def test_profile_history_removal_is_scoped(cfg, db):
+    seed(db)
+    run(cfg, "maximum")
+    correct(db, "Private A", CV, PREF | dict(unknown_credit=0))
+    db.commit()
+    assert not recommend(db)
+    assert run(cfg, "quick")["computed"] == 2
+    assert len(history(db, 1)) == len(history(db, 3)) == 2
+    remove(db, 1)
+    db.commit()
+    assert not history(db, 1) and not history(db, 3)
+    assert len(history(db, 2)) == 2
+    assert db.scalar(select(func.count()).select_from(JobMatch)) == 2
+    assert all(s.status == "redacted" for s in db.scalars(select(ScanHistory)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One year experience, INR 800000 gross",
+        "INR 800000+ gross per year",
+        "INR 800000 gross, 1 month notice",
+    ],
+)
+def test_no_inferred_period_or_ceiling(text):
+    pay = extract_requirements(BASE | dict(description=text))["salary"]
+    assert pay.get("period") is None or pay.get("max") is None
+
+
+def test_inline_modality_change():
+    r = extract_requirements(
+        dict(title="Engineer", description="Python is required and Django is preferred")
+    )
+    assert [(g["kind"], g["options"]) for g in r["groups"]] == [
+        ("required", ["Python"]),
+        ("preferred", ["Django"]),
+    ]

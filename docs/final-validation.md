@@ -73,3 +73,11 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Verify Phase 5 status changes, cluster splits, expired roles and suppressed links propagate before display. Verify stale results disappear after edits and are recomputed on demand.
 - [ ] Exercise cancellation, migration rollback on a backup, repeat scans, the synthetic benchmark and realistic text sizes. Inspect exported columns, spreadsheet escaping, logs, retention and profile deletion including private backups.
 - [ ] Confirm no CV bytes leave the trusted instance, no external AI integration or model download occurs and no application, outreach or scheduled task runs.
+
+### Phase 6 hardening follow-up after all seven phases and approval
+
+- [ ] Check each total, role, industry and technology duration against both original documents, including overlapping ranges, contradictory statements, qualifications and unknown skills.
+- [ ] Confirm LPA, monthly INR and hourly ranges with the owner. Check currency, period and CTC, gross or take-home basis before accepting a salary exclusion.
+- [ ] Compare every selected version and tie. Check mandatory gaps, unknown-credit calibration and generic project overlap. Recompute pre-v2 matches and verify historical assessments remain separate.
+- [ ] Advance past a Phase 5 due date. Check stale forms, independent listings, invalid clocks and suppressed URLs against the recommendation, dashboard and exports.
+- [ ] Confirm loopback-only access, redacted invalid input errors, formula escaping, session cleanup and scoped deletion of multiple revisions. Review WAL, journal, downloads, backup expiry and restore procedures separately from logical deletion.

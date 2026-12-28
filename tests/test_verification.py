@@ -807,3 +807,26 @@ def test_shared_application_rejection_in_cluster(cfg, db):
     assert row["status"] == "verified listed" and not row["application_url"]
     assert row["sources"][0]["status"] == "verified application available"
     assert row["confidence"] is None
+
+
+@pytest.mark.parametrize(
+    "stamp", ["broken", "2999-01-01T00:00:00", "2001-01-01T00:00:00"]
+)
+def test_application_time_cannot_authorize_link(cfg, db, stamp):
+    apply = URL + "/apply"
+    db.get(Job, 1).application_url = apply
+    db.commit()
+    check(cfg, db, doc(FORM, 4).model_copy(update={"url": apply}), doc(LIST, 3))
+    v = last(db)
+    proof = json.loads(v.evidence)
+    for item in proof["timeline"]:
+        if item["kind"] == "application":
+            item["at"] = stamp
+    v.evidence = json.dumps(proof)
+    db.commit()
+    (row,) = canonical_vacancies(db)
+    assert (
+        row["status"] != "verified application available" and not row["application_url"]
+    )
+    if stamp.startswith("2001"):
+        assert row["status"] == "verified listed"

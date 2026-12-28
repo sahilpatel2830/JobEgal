@@ -13,5 +13,6 @@ def make_engine(settings: Settings) -> Engine:
     @event.listens_for(engine, "connect")
     def enforce_constraints(connection, record):
         connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA secure_delete=ON")
 
     return engine

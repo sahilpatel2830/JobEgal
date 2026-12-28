@@ -11,13 +11,18 @@ from sqlalchemy import delete, select
 
 from jobegal.models import Assessment, JobMatch, Profile, Revision, ScanHistory
 
+from .experience import constraints
 from .skills import CATEGORY, TAX, dump, family, fingerprint, mentions
 
 LIMIT = 5000000
 
 
 class Preferences(BaseModel):
-    model_config = {"extra": "forbid", "allow_inf_nan": False}
+    model_config = {
+        "extra": "forbid",
+        "allow_inf_nan": False,
+        "hide_input_in_errors": True,
+    }
     titles: list[str] = []
     roles: list[str] = []
     locations: list[str] = []
@@ -30,6 +35,9 @@ class Preferences(BaseModel):
     preferred: list[str] = []
     relocate: bool | None = None
     minimum_salary: float | None = Field(None, ge=0)
+    salary_period: str | None = None
+    salary_basis: str | None = None
+    unknown_credit: float = Field(0.35, ge=0, le=0.49)
     currency: str | None = None
     experience: tuple[float, float] | None = None
     minimum_score: int = Field(0, ge=0, le=100)
@@ -63,16 +71,29 @@ class Preferences(BaseModel):
 
 
 class Candidate(BaseModel):
-    model_config = {"extra": "forbid", "allow_inf_nan": False}
+    model_config = {
+        "extra": "forbid",
+        "allow_inf_nan": False,
+        "hide_input_in_errors": True,
+    }
     summary: str = ""
     titles: list[str] = []
     years: float | None = Field(None, ge=0, le=100)
     relevant: dict[str, float] = {}
+    technology_years: dict[str, float] = {}
+    industry_years: dict[str, float] = {}
 
     @model_validator(mode="after")
     def validate_data(self):
         if (
-            any(not 0 <= x <= 100 for x in self.relevant.values())
+            any(
+                not 0 <= x <= 100
+                for x in [
+                    *self.relevant.values(),
+                    *self.technology_years.values(),
+                    *self.industry_years.values(),
+                ]
+            )
             or len(dump(self.model_dump())) > 200000
         ):
             raise ValueError
@@ -91,6 +112,13 @@ class Candidate(BaseModel):
 
 
 def read_local(path):
+    try:
+        return _read_local(path)
+    except OSError:
+        raise ValueError("Cannot read local document") from None
+
+
+def _read_local(path):
     path = Path(path)
     if any(parent.is_symlink() for parent in path.parents):
         raise ValueError
@@ -131,7 +159,10 @@ def text_of(name, data):
         data = proc.stdout
     elif kind not in {"txt", "json"} or data.startswith((b"%PDF", b"PK\x03\x04")):
         raise ValueError
-    text = data.decode("utf-8-sig").strip()
+    try:
+        text = data.decode("utf-8-sig").strip()
+    except UnicodeError:
+        raise ValueError("Invalid UTF-8 document") from None
     if not text:
         raise ValueError(
             "No extractable text. Scanned or image-only documents need a text copy."
@@ -222,19 +253,25 @@ def parse_text(text):
         if not section and list(mentions(line)):
             result.skills.append(line)
         if section in {None, "summary", "employment"}:
-            m = re.search(
-                r"\b(\d{1,2}(?:\.\d+)?)\+? years? (?:of )?(?:(professional|total|work|backend|AI|software) )?experience",
-                line,
-                re.I,
-            )
-            if m:
-                role = (m[2] or "").lower()
-                if role in {"backend", "ai", "software"}:
-                    result.relevant[role] = float(m[1])
-                else:
-                    result.years = float(m[1])
+            if re.search(r"\b(?:no|without|never|not)\b", line, re.I):
+                continue
+            for rule in constraints(line, "summary", "context", None):
+                value = rule["minimum"]
+                if value is None or rule["maximum"] is not None:
+                    continue
+                scope = rule["scope"]
+                if scope == "total" and re.search(r"\bexperience\b", line, re.I):
+                    if result.years is None:
+                        result.years = value
                     if line not in result.summary:
                         result.summary += " " + line
+                elif scope in {"technology", "industry", "role"}:
+                    target = (
+                        result.relevant
+                        if scope == "role"
+                        else getattr(result, scope + "_years")
+                    )
+                    target.setdefault(rule["name"], value)
     return Candidate.model_validate(result.model_dump())
 
 
@@ -359,9 +396,12 @@ def import_cv(db, name, filename, data, preferences=None, label=""):
             raise ValueError
         return existing
     kind, text = text_of(filename, data)
-    candidate = (
-        Candidate.model_validate_json(text) if kind == "json" else parse_text(text)
-    )
+    try:
+        candidate = (
+            Candidate.model_validate_json(text) if kind == "json" else parse_text(text)
+        )
+    except ValueError:
+        raise ValueError("Invalid candidate data") from None
     p = db.scalar(select(Profile).filter_by(name=name))
     last = (
         db.scalar(
@@ -377,12 +417,16 @@ def import_cv(db, name, filename, data, preferences=None, label=""):
 
 
 def correct(db, name, fields, prefs, label=""):
-    candidate = Candidate.model_validate(fields)
+    try:
+        candidate = Candidate.model_validate(fields)
+        settings = Preferences.model_validate(prefs)
+    except ValueError:
+        raise ValueError("Invalid candidate fields or preferences") from None
     return save(
         db,
         name,
         candidate,
-        Preferences.model_validate(prefs),
+        settings,
         hashlib.sha256(dump(fields).encode()).hexdigest(),
         "manual",
         label,

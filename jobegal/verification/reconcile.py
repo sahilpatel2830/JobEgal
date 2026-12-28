@@ -38,15 +38,29 @@ def missing(value):
     )
 
 
+def valid_timeline(proof, clock):
+    """Stored observations are naive UTC. Ambiguous ordering cannot authorize a link."""
+    try:
+        return all(
+            datetime.fromisoformat(e["at"]) <= clock for e in proof.get("timeline", [])
+        )
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
 def reconcile(db, primary, group):
     policy = VerificationPolicy()
     clock = now()
     sources = []
     rows = []
     snapshots = []
+    invalid_clock = False
     for j in group:
         v = latest(db, j)
         proof = json.loads(v.evidence) if v else {}
+        if not valid_timeline(proof, clock):
+            invalid_clock = True
+            proof = dict(proof, rejected_timeline=proof["timeline"], timeline=[])
         snapshots.append((j, v, proof, authority(db, j, policy) in OFFICIAL))
     invalid = invalidations(
         e
@@ -64,7 +78,11 @@ def reconcile(db, primary, group):
                 else "explicitly closed"
             )
         cutoff = clock - timedelta(days=proof.get("fresh_days", policy.fresh_days))
-        if status in ACTIVE and v and (not v.listed_at or v.listed_at < cutoff):
+        if (
+            status in ACTIVE
+            and v
+            and (not v.listed_at or not cutoff < v.listed_at <= clock)
+        ):
             status = "potentially stale"
         if (
             official
@@ -83,7 +101,7 @@ def reconcile(db, primary, group):
             for e in proof.get("timeline", [])
             if e["kind"] == "application"
             and datetime.fromisoformat(e["at"]) > invalid.get(e["url"], datetime.min)
-            and datetime.fromisoformat(e["at"]) >= cutoff
+            and datetime.fromisoformat(e["at"]) > cutoff
             and e["url"] in {url, clean(j.posting_url or j.url)}
             and authorized(db, j, e["url"])
         ]
@@ -92,7 +110,7 @@ def reconcile(db, primary, group):
             and v
             and not any(
                 e["kind"] in {"listed", "application"}
-                and datetime.fromisoformat(e["at"]) >= cutoff
+                and datetime.fromisoformat(e["at"]) > cutoff
                 and datetime.fromisoformat(e["at"])
                 > invalid.get(e["url"], datetime.min)
                 and authorized(db, j, e["url"])
@@ -109,7 +127,7 @@ def reconcile(db, primary, group):
                     if any(
                         e["kind"] == "listed"
                         and authorized(db, j, e["url"])
-                        and datetime.fromisoformat(e["at"]) >= cutoff
+                        and datetime.fromisoformat(e["at"]) > cutoff
                         and datetime.fromisoformat(e["at"])
                         > invalid.get(e["url"], datetime.min)
                         for e in proof.get("timeline", [])
@@ -117,7 +135,18 @@ def reconcile(db, primary, group):
                     else "unverified"
                 )
         if (
-            not official
+            invalid_clock
+            or (
+                not applications
+                and (
+                    j.verification_status == APPLICATION
+                    or any(
+                        e["kind"] == "application" and e["url"] == url
+                        for e in proof.get("timeline", [])
+                    )
+                )
+            )
+            or not official
             or not authorized(db, j, url)
             or url in invalid
             and not any(e["url"] == url for e in applications)
@@ -167,7 +196,10 @@ def reconcile(db, primary, group):
     status = (
         CONFLICT
         if conflict
-        else next((k for k in priority if k in states), primary.verification_status)
+        else next(
+            (k for k in priority if k in states),
+            next(s["effective_status"] for j, s, _, _ in rows if j.id == primary.id),
+        )
     )
     if not trusted and status in ACTIVE:
         status = "unverified"

@@ -1,5 +1,7 @@
 import re
 
+from .compensation import salary_check
+from .experience import assess
 from .requirements import seniority
 from .skills import VECTORS, family, mentions, related
 
@@ -62,7 +64,9 @@ def match(candidate, job, row, prefs):
     def part(key, value, reason, coverage=None):
         weight = prefs.weights[key]
         components[key] = dict(
-            points=round(weight * (0.35 if value is None else value), 2),
+            points=round(
+                weight * (prefs.unknown_credit if value is None else value), 2
+            ),
             weight=weight,
             coverage=float(value is not None) if coverage is None else coverage,
             reason=reason,
@@ -79,6 +83,11 @@ def match(candidate, job, row, prefs):
                     skill=name,
                     kind=kind,
                     match=label,
+                    evidence_status={
+                        "missing": "Not documented among recognized skills",
+                        "unknown": "Insufficient CV evidence",
+                        "transferable": "Related evidence only",
+                    }.get(label, "Direct evidence"),
                     via=skill,
                     evidence=evidence.get(skill, []),
                 )
@@ -98,28 +107,11 @@ def match(candidate, job, row, prefs):
             or "No explicit skills found",
             len(values) / len(groups) if groups else 0,
         )
-    lo, hi = job["minimum"], job["maximum"]
     years = candidate["years"]
-    relevant = candidate["relevant"].get(job["role"])
-    scoped = family(job["experience_text"] or "")
-    actual = candidate["relevant"].get(scoped) if scoped else years
-    exp = None
-    if lo is not None or hi is not None:
-        if lo is not None and years is not None and years < lo:
-            exp = 0
-            failures.append("Insufficient total experience")
-        elif actual is None:
-            uncertain.append("Missing relevant experience evidence")
-        elif lo is not None and actual < lo:
-            exp = 0
-            failures.append("Insufficient relevant experience")
-        else:
-            exp = 0.6 if hi is not None and actual > hi else 1
-    part(
-        "experience",
-        exp,
-        f"Range {lo}–{hi}, total {years}, role evidence {relevant}, evaluated {actual}",
+    rules, exp, covered, reason = assess(
+        candidate, job["experience_requirements"], prefs, failures, uncertain
     )
+    part("experience", exp, reason, covered)
     titles = fields["titles"] + prefs.titles
     roles = set(prefs.roles) | {family(t) for t in titles}
     role = job["role"]
@@ -193,7 +185,9 @@ def match(candidate, job, row, prefs):
     shared = project & tasks
     part(
         "projects",
-        len(shared) / min(len(project), len(tasks)) if project and tasks else None,
+        len(shared) / max(3, min(len(project), len(tasks)))
+        if project and tasks
+        else None,
         "Shared work terms — " + ", ".join(sorted(shared)[:12]),
     )
     location = job["location"]
@@ -252,27 +246,21 @@ def match(candidate, job, row, prefs):
         and not same(job["employment"], prefs.employment)
     ):
         failures.append("Employment type mismatch")
-    if prefs.experience and (
-        (lo is not None and lo > prefs.experience[1])
-        or (hi is not None and hi < prefs.experience[0])
+    if prefs.experience and any(
+        r["scope"] == "total"
+        and r["kind"] == "required"
+        and (
+            (r["minimum"] is not None and r["minimum"] > prefs.experience[1])
+            or (r["maximum"] is not None and r["maximum"] < prefs.experience[0])
+        )
+        for r in rules
     ):
         failures.append("Outside preferred experience range")
-    salary = job["salary"]
-    if prefs.minimum_salary:
-        top = (
-            salary.get("max") or salary.get("maxValue")
-            if isinstance(salary, dict)
-            else None
-        )
-        if (
-            isinstance(top, (int, float))
-            and prefs.currency
-            and prefs.currency == job["currency"]
-        ):
-            if top < prefs.minimum_salary:
-                failures.append("Salary below requested minimum")
-        else:
-            uncertain.append("Salary or comparable currency unknown")
+    pay = salary_check(job["salary"], prefs)
+    if pay == "below":
+        failures.append("Salary below requested minimum")
+    elif pay == "incomparable":
+        uncertain.append("Salary period, currency, basis or amount unconfirmed")
     tech = {
         n
         for g in job["groups"]
@@ -304,6 +292,7 @@ def match(candidate, job, row, prefs):
         "Low",
     )
     if coverage < 70:
+        category = "Limited" if total >= 80 else category
         category += " · limited evidence"
     if total < prefs.minimum_score:
         failures.append("Below minimum score")
@@ -314,12 +303,8 @@ def match(candidate, job, row, prefs):
     ]
     return dict(
         mandatory_warnings=mandatory_warnings,
-        experience_evidence=dict(
-            total_source=candidate["years_source"],
-            role_source=candidate.get("relevant_sources", {}).get(
-                scoped or job["role"]
-            ),
-        ),
+        experience_evidence=rules,
+        salary_comparison=pay,
         score=total,
         coverage=coverage,
         components=components,

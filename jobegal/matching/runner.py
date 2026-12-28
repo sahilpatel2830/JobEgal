@@ -29,7 +29,7 @@ from .score import match
 from .skills import RELATED, TAX, VECTORS, dump, fingerprint
 
 VERSION = fingerprint(
-    ["matching-v1", TAX, [sorted(g) for g in RELATED], sorted(VECTORS)]
+    ["matching-v2", TAX, [sorted(g) for g in RELATED], sorted(VECTORS)]
 )
 
 

@@ -2,8 +2,9 @@
 
 import re
 
-from jobegal.vacancies.normalize import experience
-
+from .compensation import salary
+from .experience import constraints
+from .expression import groups
 from .skills import family, mentions
 
 
@@ -17,25 +18,46 @@ def seniority(text):
 
 
 def clauses(text, section):
-    # Keep alternatives together while separating clauses with different modalities.
-    text = re.sub(
-        r"(?i)\s+but\s+|,\s*(?=[\w+#.]+ (?:is )?(?:not required|optional|preferred|mandatory|a plus)\b)",
-        ";",
-        text,
-    )
+    headings = {
+        "required": "required",
+        "requirements": "required",
+        "mandatory": "required",
+        "must have": "required",
+        "preferred": "preferred",
+        "nice to have": "preferred",
+        "optional": "optional",
+        "responsibilities": "context",
+        "about us": "context",
+        "benefits": "context",
+        "qualifications": "required",
+    }
     for part in re.split(r"[;\n•]|(?<=[a-zA-Z])\.\s+", text):
+        line = part.strip(" -\t")
+        key, _, rest = line.partition(":")
+        heading = key.strip().casefold().replace(" skills", "").replace("-", " ")
+        if heading in headings:
+            section = headings[heading]
+            line = rest.strip()
+        line = re.sub(
+            r"(?i)\b(required|preferred|mandatory|optional)\s+and\s+(?=[\w+#.]+ (?:is )?(?:required|preferred|mandatory|optional|not required)\b)",
+            r"\1 while ",
+            line,
+        )
         for s in re.split(
-            r",\s*(?=(?:but |and )?(?:preferred|optional|required|must|nice to have)\b)",
-            part,
-            flags=re.I,
+            r"(?i),?\s+while\s+|\s+but\s+(?!not mandatory)|,\s*(?=(?:preferred|optional|required|must|nice to have)\b|[\w+#.]+ (?:is )?(?:not required|optional|preferred|mandatory|a plus)\b)",
+            line,
         ):
-            if re.search(
+            if not s.strip():
+                continue
+            if re.search(r"preferred but not mandatory", s, re.I):
+                yield "preferred", s
+            elif re.search(
                 r"\b(?:not (?:required|necessary|mandatory)|no .{0,50}required|without|need not|not a requirement)\b",
                 s,
                 re.I,
             ):
                 yield "negated", s
-            elif re.search("preferred|nice.to.have|bonus|desirable|a plus", s, re.I):
+            elif re.search(r"preferred|nice.to.have|bonus|desirable|a plus", s, re.I):
                 yield "preferred", s
             elif re.search(r"\boptional\b", s, re.I):
                 yield "optional", s
@@ -45,7 +67,7 @@ def clauses(text, section):
                 re.I,
             ):
                 yield "required", s
-            elif s.strip():
+            else:
                 yield section, s
 
 
@@ -74,22 +96,27 @@ def extract_requirements(row):
         groups=[],
         eligibility=[],
         unresolved=[],
+        optional_uncertainties=[],
         education=[],
         certifications=[],
         experience_text=None,
     )
-    if not result["salary"]:
-        salary = re.search(
-            r"(?i)\b(INR|USD|EUR|GBP)\s*([0-9][0-9,]*)\s*(?:-|–|to)\s*([0-9][0-9,]*)\b",
-            row.get("description") or "",
-        )
-        if salary:
-            result["currency"] = salary[1].upper()
-            result["salary"] = dict(
-                min=int(salary[2].replace(",", "")),
-                max=int(salary[3].replace(",", "")),
-                text=salary[0],
+    result["salary"] = salary(row)
+    result["experience_requirements"] = []
+    provenance = row.get("field_provenance") or {}
+    if row.get("minimum") is not None or row.get("maximum") is not None:
+        result["experience_requirements"].append(
+            dict(
+                scope="total",
+                name="total",
+                minimum=row.get("minimum"),
+                maximum=row.get("maximum"),
+                kind="required",
+                text=None,
+                field="structured",
+                provenance={k: provenance.get(k) for k in ("minimum", "maximum")},
             )
+        )
     result["seniority"] = result["seniority"] or seniority(row["title"])
     seen = set()
     for field in (
@@ -114,21 +141,15 @@ def extract_requirements(row):
             ):
                 result["unresolved"].append(original)
             if kind != "negated":
-                numeric = original
-                for i, n in enumerate(
-                    "one two three four five six seven eight nine ten".split(), 1
-                ):
-                    numeric = re.sub(r"\b" + n + r"\b", str(i), numeric, flags=re.I)
-                if kind not in {"preferred", "optional"} and re.search(
-                    r"experience|minimum|years?\s+of", original, re.I
-                ):
-                    lo, hi = experience(numeric)
-                    if lo is not None or hi is not None:
+                for rule in constraints(original, field, kind, provenance.get(field)):
+                    result["experience_requirements"].append(rule)
+                    if rule["kind"] == "required" and result["experience_text"] is None:
                         result["experience_text"] = original
                         if result["minimum"] is None:
-                            result["minimum"] = lo
-                        if result["maximum"] is None:
-                            result["maximum"] = hi
+                            result["minimum"], result["maximum"] = (
+                                rule["minimum"],
+                                rule["maximum"],
+                            )
                 for label, pattern in [
                     ("education", "degree|bachelor|master|phd|b.tech"),
                     ("certifications", "certifi"),
@@ -143,23 +164,45 @@ def extract_requirements(row):
                     re.I,
                 ):
                     result["eligibility"].append(["eligibility", original])
-            for phrase in re.split(r"\band\b", original, flags=re.I):
-                names = list(
-                    dict.fromkeys(
-                        n
-                        for n, _ in mentions(phrase, field in {"required", "preferred"})
+            structured = kind in {"required", "preferred", "optional"} or field in {
+                "required",
+                "preferred",
+            }
+            issues = []
+            for group in groups(original, structured, issues):
+                group = list(dict.fromkeys(group))
+                key = (kind, tuple(sorted(group)))
+                if key not in seen:
+                    result["groups"].append(
+                        dict(kind=kind, options=group, text=original, field=field)
                     )
+                    seen.add(key)
+            if (
+                issues
+                and kind in {"required", "preferred", "optional"}
+                and not (
+                    list(constraints(original, field, kind, None))
+                    and not list(mentions(original, True))
                 )
-                options = (
-                    [names]
-                    if re.search(r"\bor\b|one of|either", phrase, re.I)
-                    else [[n] for n in names]
-                )
-                for group in options:
-                    key = (kind, tuple(sorted(group)))
-                    if group and key not in seen:
-                        result["groups"].append(
-                            dict(kind=kind, options=group, text=original, field=field)
-                        )
-                        seen.add(key)
+            ):
+                result[
+                    "unresolved" if kind == "required" else "optional_uncertainties"
+                ].extend(issues)
+    rules = result["experience_requirements"]
+    if rules and rules[0]["field"] == "structured":
+        # Phase 4 also projects the first textual duration into minimum/maximum.
+        # A repeated bound cannot prove an independent total-years requirement.
+        if any(
+            (r["minimum"], r["maximum"]) == (rules[0]["minimum"], rules[0]["maximum"])
+            for r in rules[1:]
+        ):
+            rules.pop(0)
+    for g in result["groups"]:
+        if g["kind"] == "required" and any(
+            other["kind"] in {"negated", "preferred", "optional"}
+            and set(g["options"]) & set(other["options"])
+            for other in result["groups"]
+        ):
+            result["unresolved"].append("Contradictory requirement — " + g["text"])
+    result["unresolved"] = list(dict.fromkeys(result["unresolved"]))
     return result
