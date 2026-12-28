@@ -67,6 +67,8 @@ Optional INTELLIGENCE accepts a JSON object. The default policy is equivalent to
 ```json
 {
   "weights":{"hiring":25,"technology":20,"geography":20,"team":15,"growth":10,"freshness":10},
+  "technology_weights":{"primary":100,"supporting":60,"general":25},
+  "corroborated_cap":75,
   "thresholds":[80,60,40],
   "fresh_days":90,
   "expire_days":365,
@@ -76,10 +78,29 @@ Optional INTELLIGENCE accepts a JSON object. The default policy is equivalent to
 ```
 
 Weights must total 100. Trusted hosts map reviewed exact domains to third-party tiers.
-The official tier requires a verified employer domain. Unverified Phase 2 companies remain
-eligible at reduced confidence. Search snippets, discovery snippets and unverified sources
-are capped at 55%. Only reviewed full official, government or partner evidence qualifies
+The official tier requires a verified employer domain. Phase 2 corroborates a domain
+when first-party and directory evidence agree. Full evidence from that domain or a subdomain
+gets the lower of official reliability and corroborated_cap (75 by default). It remains
+unverified. Unverified or unknown employer domains receive no first-party boost.
+Search and discovery snippets stay capped at 55%, including on corroborated domains.
+External sources retain their independent host tier. Only reviewed full official, government or partner evidence qualifies
 for confirmed status. Confidence and reasons are captured at observation time.
+
+Technology percentages scale the existing technology weight. Values must decrease strictly
+from primary to general within 0–100. For fresh verified evidence at the default weight:
+
+| Match | Examples | Points |
+| --- | --- | ---: |
+| Primary | Python, Django, FastAPI, LangChain, LangGraph, RAG, GenAI, LLM integrations | 20 |
+| Supporting | PostgreSQL, AWS, Azure, Docker, Kubernetes, Terraform | 12 |
+| General | Java, React, Node.js, generic AI or backend engineering | 5 |
+
+Only detected usage qualifies. An engineering team alone can earn team points without
+technology points. Mixed stacks use the strongest match per observation. The best adjusted
+observation wins across sources. No stacking applies. For example, a fresh full AWS
+observation on a corroborated domain earns 20 × 0.60 × 0.75 = 9 technology points.
+Score details identify the winning technology, tier, percentage, source and age.
+Saved observations retain their original confidence. Reprocess evidence after status changes.
 
 Each factor uses its strongest eligible observation. Points equal weight times confidence
 fraction times freshness. Expansion and business growth share a factor. GCC, enterprise

@@ -26,18 +26,65 @@ PATTERNS = {
     "growth": r"new (?:products?|client projects?)|(?:launched|launches|launching) (?:a |its )?(?:new )?(?:product|platform|service)|technology investments?|invest(?:s|ing|ed)? in (?:technology|engineering)|acquisition|acquired|digital transformation|engineering initiatives?",
     "career": r"careers? (?:portal|website|site|page)|engineering careers|(?:job )?application portal|applicant tracking system|(?:apply|recruiting) (?:via|through) (?:Workday|Lever|Greenhouse|SmartRecruiters)",
 }
-TECH = (
-    *PROFILE.skills,
-    "AWS",
-    "artificial intelligence",
-    "machine learning",
-    "AI",
-    "LLMs?",
-    "AI/ML",
-    "backend development",
-    "Amazon Web Services",
-    "retrieval augmented generation",
-)
+# Keep extraction and scoring on the same vocabulary, including historical labels.
+TECH_GROUPS = {
+    "primary": (
+        "Python",
+        "Django",
+        "FastAPI",
+        "LangChain",
+        "LangGraph",
+        "RAG",
+        "retrieval augmented generation",
+        "retrieval-augmented generation",
+        "GenAI",
+        "Gen AI",
+        "Generative AI",
+        "LLM integration",
+        "LLM integrations",
+        "large language model integrations",
+    ),
+    "supporting": (
+        "PostgreSQL",
+        "Postgres",
+        "AWS",
+        "Amazon Web Services",
+        "Azure",
+        "GCP",
+        "Google Cloud",
+        "Docker",
+        "Kubernetes",
+        "Terraform",
+        "Redis",
+        "Kafka",
+    ),
+    "general": (
+        "artificial intelligence",
+        "machine learning",
+        "AI",
+        "LLM",
+        "LLMs",
+        "AI/ML",
+        "backend development",
+        "backend engineering",
+        "Java",
+        "JavaScript",
+        "TypeScript",
+        "Spring Boot",
+        "React",
+        "Node.js",
+        "C#",
+        ".NET",
+        "C++",
+        "Ruby",
+        "PHP",
+        "Rust",
+    ),
+}
+TECH = tuple(label for group in TECH_GROUPS.values() for label in group)
+TECH_TIERS = {
+    label.casefold(): tier for tier, group in TECH_GROUPS.items() for label in group
+}
 USE = r"uses?|using|used|powered by|built (?:on|with|in)|build(?:s|ing)? (?:on|with|in)|runs? on|deployed|adopted|implemented|integrates?|tech(?:nology)? stack|develop(?:s|ed|ing)? (?:with|in)|migrated to"
 NEGATIVE = r"not|never|no|without|isn't|aren't|rumou?red|hiring freeze|cancelled|closed|paused|former|ended|expired|hypothetical|might|may consider|tutorial|webinar|course|job alerts?|learn how|interview questions|job description|we help|(?:our |their )?(?:customers?|clients?|partners?) (?:is |are )?(?:uses?|using|hiring|built|deployed|adopted)|how to|training|courses|example code|requirements?|nice to have|familiarity with|used to|plans to hire|we used to|hypothetically|hiring tips|training course|applicants|candidates should|experience with|previously|no longer|vacancy filled|applications closed|would use|can use|could use"
 ATS = (
@@ -200,7 +247,7 @@ def extract(doc, company):
             categories.remove("gcc")
         technologies = []
         for tech in TECH:
-            match = matches(tech, sentence)
+            match = matches(re.escape(tech), sentence)
             if match and (
                 matches(USE, sentence[max(0, match.start() - 80) : match.start()])
                 or matches(

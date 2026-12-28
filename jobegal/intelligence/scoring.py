@@ -1,23 +1,32 @@
 """Evidence strength, never a probability. Use only the strongest observation per factor."""
 
+import json
 from datetime import timedelta
 
 from jobegal.discovery.strategies import host
 
-from .classify import belongs
+from .classify import TECH_TIERS, belongs
 
 
 def reliability(doc, company, channel, policy):
     source = policy.trusted_hosts.get(host(doc.url), "other")
-    verified = company.verification_status == "verified"
-    if belongs(doc.url, company) and verified:
+    own = belongs(doc.url, company)
+    snippet = channel in {"search", "discovery"}
+    if own and company.verification_status == "corroborated":
+        cap = min(policy.corroborated_cap, 55 if snippet else 100)
+        quality = min(policy.reliability["official"], cap)
+        kind = "snippet" if snippet else "first-party evidence"
+        return (
+            "corroborated",
+            quality,
+            f"Phase 2 corroborated domain, {kind} ({quality}%)",
+            "unverified",
+        )
+    if own and company.verification_status == "verified":
         source = "official"
     quality = policy.reliability[source]
     reason = f"{source} source ({quality}%)"
-    confirmed = source in {"official", "government", "partner"} and channel not in {
-        "search",
-        "discovery",
-    }
+    confirmed = source in {"official", "government", "partner"} and not snippet
     if not confirmed:
         quality = min(quality, 55)
         reason += "; unverified snippet or attribution (cap 55%)"
@@ -63,6 +72,16 @@ def effective_ages(pairs, today, policy):
         yield signal, source, age, factor, review
 
 
+def technology_match(signal, policy):
+    """Return the strongest recognized match once, even for multi-stack evidence."""
+    matches = []
+    for label in json.loads(signal.technologies):
+        tier = TECH_TIERS.get(label.strip().casefold())
+        if tier:
+            matches.append((getattr(policy.technology_weights, tier), tier, label))
+    return max(matches, default=(0, None, None))
+
+
 def score(pairs, today, policy):
     best = {
         key: {"points": 0, "weight": weight, "reason": "No eligible evidence"}
@@ -86,12 +105,19 @@ def score(pairs, today, policy):
             dims.add("freshness")
         for key in dims:
             weight = policy.weights[key]
-            points = round(weight * source.confidence / 100 * factor, 2)
+            percent = 100
+            reason = f"{source.reason}, {age} × {factor}"
+            if key == "technology":
+                percent, tier, label = technology_match(signal, policy)
+                if not tier:
+                    continue
+                reason = f"{label} ({tier}, {percent}% of {weight}), {reason}"
+            points = round(weight * percent / 100 * source.confidence / 100 * factor, 2)
             if points > best[key]["points"]:
                 best[key] = dict(
                     points=points,
                     weight=weight,
-                    reason=f"{source.reason}, {age} × {factor}",
+                    reason=reason,
                     source=source.source_url,
                     signal=signal.id,
                 )

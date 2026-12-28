@@ -18,7 +18,26 @@ RELIABILITY = {
 }
 
 
+class TechnologyWeights(BaseModel):
+    """Percent of the overall technology factor for each strength of match."""
+
+    model_config = {"extra": "forbid"}
+    primary: int = 100
+    supporting: int = 60
+    general: int = 25
+
+    @model_validator(mode="after")
+    def validate_order(self):
+        if not 100 >= self.primary > self.supporting > self.general >= 0:
+            raise ValueError(
+                "Technology percentages must decrease from primary to general within 0–100"
+            )
+        return self
+
+
 class Policy(BaseModel):
+    technology_weights: TechnologyWeights = Field(default_factory=TechnologyWeights)
+    corroborated_cap: int = Field(default=75, ge=0, lt=100)
     model_config = {"extra": "forbid"}
     weights: dict[str, int] = Field(default_factory=lambda: WEIGHTS.copy())
     reliability: dict[str, int] = Field(default_factory=lambda: RELIABILITY.copy())

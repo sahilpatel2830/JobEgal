@@ -620,3 +620,142 @@ def test_independent_known_host_fetch(config):
         )
 
     assert scan(config, mode="deep", handler=reply)["calls"] == 1
+
+
+@pytest.mark.parametrize(
+    "skill,tier,expected",
+    [
+        *(
+            (s, "primary", 20)
+            for s in (
+                "Python",
+                "Django",
+                "FastAPI",
+                "LangChain",
+                "LangGraph",
+                "RAG",
+                "GenAI",
+                "generative AI",
+                "retrieval-augmented generation",
+                "LLM integrations",
+            )
+        ),
+        *(
+            (s, "supporting", 12)
+            for s in (
+                "PostgreSQL",
+                "AWS",
+                "Amazon Web Services",
+                "Docker",
+                "Kubernetes",
+            )
+        ),
+        *(
+            (s, "general", 5)
+            for s in (
+                "Java",
+                "Node.js",
+                "C++",
+                "machine learning",
+                "backend engineering",
+            )
+        ),
+    ],
+)
+def test_technology_relevance(config, skill, tier, expected):
+    scan(config, documents=[document(f"We use {skill}.")])
+    with Session(make_engine(config)) as db:
+        row = db.scalar(select(CompanyIntelligence))
+        explanation = json.loads(row.explanation)
+        tech = explanation["technology"]
+        assert tech["points"] == expected
+        assert skill in tech["reason"] and tier in tech["reason"]
+        assert row.score == expected + 10
+
+
+def test_configurable_strongest_technology_only(config):
+    config.intelligence = Policy(technology_weights={"supporting": 50, "general": 10})
+    scan(
+        config,
+        documents=[
+            document(
+                "We use Java, AWS and PostgreSQL. We use Docker.",
+                published=TODAY - timedelta(days=120),
+            )
+        ],
+    )
+    with Session(make_engine(config)) as db:
+        tech = json.loads(db.scalar(select(CompanyIntelligence.explanation)))[
+            "technology"
+        ]
+        assert tech["points"] == 5
+        assert "50% of 20" in tech["reason"] and "aging" in tech["reason"]
+
+
+@pytest.mark.parametrize(
+    "weights", [{"primary": 101}, {"supporting": 100}, {"general": 60}, {"general": -1}]
+)
+def test_invalid_technology_percentages(weights):
+    with pytest.raises(ValidationError):
+        Policy(technology_weights=weights)
+
+
+def test_phase2_domain_confidence(config):
+    from jobegal.discovery.runner import run as discover
+
+    records = [
+        dict(
+            group="IT",
+            url="https://clutch.co/profile/sample",
+            title="Sample | Clutch",
+            text="Website https://sample.org/",
+        ),
+        dict(
+            group="technology",
+            url="https://sample.org",
+            title="Sample",
+            text="Engineering blog",
+        ),
+    ]
+    asyncio.run(discover(config, "quick", records=records, offline=True))
+    with Session(make_engine(config)) as db:
+        company = db.scalar(select(Company).filter_by(domain="sample.org"))
+        assert company.verification_status == "corroborated"
+        doc = Document(
+            company_id=company.id,
+            url="https://engineering.sample.org/blog",
+            text="We use AWS.",
+            published=TODAY,
+        )
+        for channel in ("search", "discovery"):
+            assert reliability(doc, company, channel, Policy())[1] == 55
+        assert reliability(doc, company, "fetch", Policy(corroborated_cap=65))[1] == 65
+        assert (
+            reliability(
+                document(url="https://sample.org.other.com"), company, "fetch", Policy()
+            )[1]
+            == 30
+        )
+    scan(config, documents=[doc])
+    with Session(make_engine(config)) as db:
+        source = db.scalars(select(SignalSource)).one()
+        assert (source.source_type, source.confidence, source.verification_status) == (
+            "corroborated",
+            75,
+            "unverified",
+        )
+        tech = json.loads(db.scalar(select(CompanyIntelligence.explanation)))[
+            "technology"
+        ]
+        assert tech["points"] == 9 and "corroborated" in tech["reason"]
+
+
+@pytest.mark.parametrize(
+    "status,expected", [("unverified", 30), ("unknown", 30), ("verified", 100)]
+)
+def test_employer_status_boundary(status, expected):
+    company = employer()
+    company.verification_status = status
+    _, confidence, _, state = reliability(document(), company, "fetch", Policy())
+    assert confidence == expected
+    assert (state == "confirmed") == (status == "verified")
