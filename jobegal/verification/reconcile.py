@@ -20,6 +20,13 @@ FIELDS = (
     "arrangement",
     "published",
     "closing",
+    "responsibilities",
+    "qualifications",
+    "salary",
+    "currency",
+    "employment",
+    "seniority",
+    "department",
 )
 
 

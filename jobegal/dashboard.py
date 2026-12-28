@@ -8,6 +8,7 @@ from jobegal.db import make_engine
 from jobegal.discovery.report import report
 from jobegal.intelligence.report import report as intelligence_report
 from jobegal.logging_config import application_logger
+from jobegal.matching.dashboard import show as show_matching
 from jobegal.models import Company, Job, ScanHistory
 from jobegal.vacancies.report import report as vacancies_report
 from jobegal.vacancies.report import show as show_vacancies
@@ -15,7 +16,7 @@ from jobegal.verification.report import show as show_verification
 
 st.set_page_config(page_title="JobEgal", page_icon="🔎")
 st.title("JobEgal")
-st.caption("Personal job discovery  ·  Phase 5")
+st.caption("Personal job discovery  ·  Phase 6")
 settings = Settings()
 engine = make_engine(settings)
 try:
@@ -50,6 +51,7 @@ else:
         st.caption("No observations for this view.")
     show_vacancies(vacancies)
     show_verification(engine, settings)
+    show_matching(engine, settings)
     st.subheader("Discovery and usage")
     for tab, (label, rows) in zip(st.tabs(list(tables)), tables.items(), strict=True):
         with tab:

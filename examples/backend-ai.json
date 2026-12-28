@@ -1,0 +1,9 @@
+{
+  "titles": ["Python Developer", "Backend Engineer", "AI Engineer"],
+  "roles": ["backend", "ai"],
+  "locations": ["Ahmedabad", "Gandhinagar", "GIFT City", "Remote India"],
+  "arrangements": ["Remote", "Hybrid", "Onsite"],
+  "preferred": ["Python", "Django", "FastAPI", "PostgreSQL", "LangChain", "LangGraph", "RAG"],
+  "experience": [2, 4],
+  "minimum_score": 50
+}

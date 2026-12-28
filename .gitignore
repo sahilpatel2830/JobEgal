@@ -12,3 +12,12 @@ __pycache__/
 .coverage*
 .streamlit/secrets.toml
 data/
+private/
+cvs/
+uploads/
+*.pdf
+*.docx
+*.cv.*
+*resume*.txt
+*resume*.json
+*profile*.json

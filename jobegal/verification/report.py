@@ -23,11 +23,17 @@ from .duplicates import review
 from .reconcile import reconcile
 
 
-def canonical_vacancies(db):
+def canonical_vacancies(db, ids=None):
     """Version 1. Include uncertain records and all member source references."""
-    members = {m.job_id: m.canonical_id for m in db.scalars(select(Membership))}
+    membership = select(Membership)
+    if ids is not None:
+        membership = membership.where(Membership.canonical_id.in_(ids))
+    members = {m.job_id: m.canonical_id for m in db.scalars(membership)}
+    query = select(Job)
+    if ids is not None:
+        query = query.where(Job.id.in_(set(ids) | members.keys()))
     groups = {}
-    for j in db.scalars(select(Job).order_by(Job.id)):
+    for j in db.scalars(query.order_by(Job.id)):
         groups.setdefault(members.get(j.id, j.id), []).append(j)
     for key, group in groups.items():
         j = db.get(Job, key)
@@ -58,6 +64,7 @@ def canonical_vacancies(db):
             member_ids=ids,
             company_id=j.company_id,
             employer=db.get(Company, j.company_id).name,
+            industry=db.get(Company, j.company_id).industry,
             title=j.title,
             normalized_title=j.normalized_title,
             **reconcile(db, j, group),

@@ -280,3 +280,47 @@ class Membership(Record):
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), unique=True)
     canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
     reason: Mapped[str]
+
+
+class Profile(Record):
+    __tablename__ = "candidate_profiles"
+    name: Mapped[str] = mapped_column(unique=True)
+    label: Mapped[str]
+    archived: Mapped[bool] = mapped_column(default=False, index=True)
+
+
+class Revision(Record):
+    __tablename__ = "cv_versions"
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("candidate_profiles.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    digest: Mapped[str] = mapped_column(index=True)
+    content: Mapped[str]
+    preferences: Mapped[str]
+    kind: Mapped[str]
+    __table_args__ = (UniqueConstraint("profile_id", "number"),)
+
+
+class Requirements(Record):
+    __tablename__ = "job_requirements"
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(unique=True)
+    content: Mapped[str]
+
+
+class Assessment(Record):
+    __tablename__ = "match_history"
+    revision_id: Mapped[int] = mapped_column(
+        ForeignKey("cv_versions.id", ondelete="CASCADE"), index=True
+    )
+    requirement_id: Mapped[int] = mapped_column(
+        ForeignKey("job_requirements.id"), index=True
+    )
+    match_id: Mapped[int] = mapped_column(
+        ForeignKey("job_matches.id", ondelete="CASCADE"), unique=True
+    )
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scan_history.id"), index=True)
+    config: Mapped[str]
+    coverage: Mapped[int]
+    __table_args__ = (UniqueConstraint("revision_id", "requirement_id", "config"),)

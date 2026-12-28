@@ -63,3 +63,13 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Compare indexed results to exhaustive matching on a small reviewed sample with partial identifiers, cross-source title changes and varied departments. Measure dense missing-ID blocks separately from the synthetic benchmark.
 - [ ] Validate shared application URLs, generic redirects, tenant rejection, soft 404s, transient failures and independent listings. Replay observations in reverse chronological order and check freshness cutoffs without submitting forms.
 - [ ] Verify scoped reruns and review decisions leave unrelated memberships unchanged. Check the version 1 interface against dashboard decisions and source history.
+
+## Phase 6 after Phase 7 approval
+
+- [ ] Validate private storage permissions and backups on the intended host. Test PDF and DOCX limits, image-only notices, TXT encoding, structured input, corrections and archive boundaries. Check that deployment isolates user sessions.
+- [ ] Only after owner consent, manually compare private CV sections, date ranges, simultaneous employment, technical evidence and relevant years with the original. Check multi-column layouts and review ambiguous abbreviations.
+- [ ] With network access disabled, compare hand-labelled requirements, alternatives, negative wording, salary units, role families and experience thresholds against extracted evidence. Test IT and non-IT employer jobs.
+- [ ] Validate recommended versions, ties, missing fields, recurring gaps, ranking and disagreement between compatibility and eligibility with the owner. Calibrate weights only against reviewed examples.
+- [ ] Verify Phase 5 status changes, cluster splits, expired roles and suppressed links propagate before display. Verify stale results disappear after edits and are recomputed on demand.
+- [ ] Exercise cancellation, migration rollback on a backup, repeat scans, the synthetic benchmark and realistic text sizes. Inspect exported columns, spreadsheet escaping, logs, retention and profile deletion including private backups.
+- [ ] Confirm no CV bytes leave the trusted instance, no external AI integration or model download occurs and no application, outreach or scheduled task runs.
