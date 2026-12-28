@@ -790,3 +790,246 @@ def test_pdf_text(monkeypatch):
     )
     b = generic(SITE, b"fixture", "application/pdf")
     assert b.jobs[0]["title"] == "Python Developer" and "PDF page cap" in b.issues
+
+
+def test_tls_per_hostname_with_shared_ip_and_proxy_env(cfg, monkeypatch, delays):
+    import ssl
+
+    import httpcore
+    from httpcore._backends.auto import AutoBackend
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://unused.invalid:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://unused.invalid:3128")
+    monkeypatch.setenv("NO_PROXY", "")
+    cfg.vacancy_paths["jobs.example.com"] = ["/"]
+    names = []
+
+    class Stream(httpcore.AsyncMockStream):
+        async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            assert (
+                ssl_context.check_hostname
+                and ssl_context.verify_mode == ssl.CERT_REQUIRED
+            )
+            names.append(server_hostname)
+            return self
+
+    responses = iter(
+        [
+            ("text/plain", "User-agent: *\nAllow: /"),
+            ("text/html", '<a href="https://jobs.example.com/">Careers</a>'),
+            ("text/plain", "User-agent: *\nAllow: /"),
+            ("text/html", CARD),
+        ]
+    )
+
+    async def connect(self, host, port, **kwargs):
+        assert (host, port) == ("93.184.216.34", 443)
+        media, body = next(responses)
+        return Stream(
+            [
+                f"HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode()
+            ]
+        )
+
+    monkeypatch.setattr(AutoBackend, "connect_tcp", connect)
+    result = asyncio.run(run(cfg, "quick", resolver=dns))
+    assert result["jobs"] == 1, result
+    assert names == ["example.com"] * 2 + ["jobs.example.com"] * 2
+
+
+@pytest.mark.parametrize("policy", ["path", "robots"])
+def test_cached_response_rechecks_permissions(cfg, db, delays, policy):
+    assert (
+        scan(
+            cfg,
+            handler=lambda req: (
+                rules() if req.url.path == "/robots.txt" else response(CARD)
+            ),
+        )["jobs"]
+        == 1
+    )
+    if policy == "path":
+        cfg.vacancy_paths = {"example.com": ["/public"]}
+    else:
+        db.scalar(
+            select(PublicRequest).filter_by(media="text/plain")
+        ).content = b"User-agent: *\nDisallow: /"
+        db.commit()
+    result = scan(cfg)
+    assert result["jobs"] == result["http"] == 0 and result["status"] == "partial"
+    assert count(db, VacancyObservation) == 1
+
+
+def test_closure_and_relisting(cfg, db):
+    scan(cfg, doc(CARD.replace("data-job-id", 'data-status="closed" data-job-id')))
+    scan(cfg, doc(CARD))
+    job = db.scalar(select(Job))
+    assert job.status == "listed at source" and job.verification_status == "unverified"
+    assert not job.verified_at
+    history = db.scalars(
+        select(VacancyObservation).order_by(VacancyObservation.id)
+    ).all()
+    assert [json.loads(o.evidence)["status"] for o in history] == ["closed", None]
+
+
+def test_listing_detail_listing_quality(cfg, db):
+    board = "https://boards.greenhouse.io/example"
+    nav = doc(f'<a href="{board}">Careers</a>', ROOT)
+    url = ADAPTERS["greenhouse"].listing(board, "example")[0].split("?")[0] + "/1"
+    row = dict(id=1, title="Developer", absolute_url=board + "/jobs/1")
+    rich = dict(
+        row,
+        title="Python Developer",
+        content="FastAPI and Django",
+        location={"name": "Ahmedabad"},
+        departments=[{"name": "AI"}],
+    )
+    assert scan(cfg, nav, doc({"jobs": [row]}, board), doc(rich, url))["jobs"] == 1
+    for summary in [
+        dict(
+            row, content="Brief", location={"name": "Other"}, offices=[{"name": "GIFT"}]
+        ),
+        row,
+    ]:
+        scan(cfg, nav, doc({"jobs": [summary]}, board))
+    job = db.scalar(select(Job))
+    assert (job.title, job.description, job.location) == (
+        "Python Developer",
+        "FastAPI and Django",
+        "Ahmedabad",
+    )
+    assert job.source_url == url
+    d = json.loads(job.details)
+    assert (
+        d["confidence"] == "high" and d["department"] == "AI" and d["offices"] == "GIFT"
+    )
+    assert d["field_sources"]["description"]["url"] == url
+    assert d["field_sources"]["offices"]["url"] != url
+    assert count(db, VacancyObservation) == 4
+
+
+@pytest.mark.parametrize(
+    "extra", [{"meta": {"total": 2}}, {"nextCursor": "unknown"}, {"errors": ["failed"]}]
+)
+def test_ats_incomplete_with_job(cfg, extra):
+    board = "https://boards.greenhouse.io/example"
+    row = dict(id=1, title="Developer", content="AI", absolute_url=board + "/jobs/1")
+    result = scan(
+        cfg,
+        doc(f'<a href="{board}">Careers</a>', ROOT),
+        doc(dict(jobs=[row], **extra), board),
+    )
+    assert result["jobs"] == 1 and result["status"] == "partial"
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "<button>Load more</button>",
+        '<a rel="next" href="?page=2">Next</a>',
+        '<div class="pagination"><a href="?p=3">3</a></div>',
+    ],
+)
+def test_unresolved_continuation(cfg, suffix):
+    assert scan(cfg, doc(CARD + suffix))["status"] == "partial"
+
+
+def test_generic_ats_is_partial(cfg):
+    board = "https://example.bamboohr.com/careers"
+    result = scan(cfg, doc(f'<a href="{board}">Careers</a>', ROOT), doc(CARD, board))
+    assert (
+        "generic ATS coverage only" in result["issues"]
+        and result["status"] == "partial"
+    )
+
+
+@pytest.mark.parametrize(
+    "apply",
+    [
+        "https://jobs.lever.co/other/apply",
+        "https://evil.jobs.lever.co/example/apply",
+        "https://api.lever.co/wrong/path/example/apply",
+        "https://unrelated.org/apply",
+    ],
+)
+def test_application_ownership(cfg, db, apply):
+    row = dict(id="1", text="AI Engineer", hostedUrl=BOARD + "/1", applyUrl=apply)
+    result = scan(cfg, doc(f'<a href="{BOARD}">Careers</a>', ROOT), doc([row], BOARD))
+    assert result["status"] == "partial" and result["jobs"] == 1
+    assert db.scalar(select(Job)).application_url is None
+
+
+def test_tls_certificate_hostname_offline(tmp_path):
+    """Exchange real TLS handshake bytes exclusively through in-memory BIOs."""
+    import ssl
+    import subprocess
+
+    from jobegal.vacancies.public import pinned_client
+
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=example.com",
+            "-addext",
+            "subjectAltName=DNS:example.com",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    seen = []
+    server.set_servername_callback(lambda sock, name, ctx: seen.append(name))
+
+    async def check():
+        async with pinned_client() as direct:
+            context = direct._transport._pool._ssl_context
+            context.load_verify_locations(cafile=str(cert))
+
+            def handshake(name):
+                incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+                client = context.wrap_bio(incoming, outgoing, server_hostname=name)
+                peer = server.wrap_bio(outgoing, incoming, server_side=True)
+                for _ in range(8):
+                    for endpoint in (client, peer):
+                        try:
+                            endpoint.do_handshake()
+                        except ssl.SSLWantReadError:
+                            continue
+                        if endpoint is client:
+                            return
+                pytest.fail("TLS handshake stalled")
+
+            handshake("example.com")
+            with pytest.raises(ssl.SSLCertVerificationError, match="Hostname mismatch"):
+                handshake("jobs.example.com")
+
+    asyncio.run(check())
+    assert seen == ["example.com", "jobs.example.com"]
+
+
+def test_second_http_page_fails(cfg, delays):
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return rules()
+        if req.url.query:
+            return response("unavailable", status=503)
+        return response(CARD + '<a href="?page=2" rel="next">Next</a>')
+
+    result = scan(cfg, handler=handler)
+    assert result["jobs"] == 1 and result["status"] == "partial"
+    assert "HTTP 503" in result["issues"]

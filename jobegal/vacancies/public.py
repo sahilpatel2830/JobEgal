@@ -1,4 +1,4 @@
-"""Bounded, opt-in HTTPS reads. No proxy bypass, cookies or redirects by default."""
+"""Bounded, opt-in HTTPS reads. Pinned direct connections without ambient proxy settings."""
 
 import asyncio
 import hashlib
@@ -133,16 +133,31 @@ def robots_policy(body, url):
     )
 
 
+def pinned_client(transport=None):
+    # HTTP pools key by URL origin (the IP here), not Host or TLS SNI.
+    # A fresh HTTP/1 connection per request prevents cross-host TLS reuse.
+    return httpx.AsyncClient(
+        transport=transport,
+        trust_env=False,
+        verify=True,
+        http2=False,
+        limits=httpx.Limits(max_keepalive_connections=0),
+        timeout=10,
+    )
+
+
 class PublicGateway:
     def __init__(self, db, run, client, paths, limit, resolver=resolve):
         self.db, self.run, self.client = db, run, client
         self.paths, self.limit, self.resolver = paths, limit, resolver
         self.delay = {}
 
-    async def read(self, url, body=None, robots=False):
+    async def _read(self, url, body=None, robots=False):
+        if not robots:
+            allowed(url, self.paths)
         h = urlsplit(url).hostname
         key = hashlib.sha256(
-            json.dumps([url, body], sort_keys=True).encode()
+            json.dumps(["pinned-v2", url, body], sort_keys=True).encode()
         ).hexdigest()
         db = self.db
         cached = db.scalar(
@@ -269,7 +284,7 @@ class PublicGateway:
     async def permitted(self, url):
         allowed(url, self.paths)
         h = urlsplit(url).hostname
-        _, rules = await self.read(f"https://{h}/robots.txt", robots=True)
+        _, rules = await self._read(f"https://{h}/robots.txt", robots=True)
         self.delay[h] = robots_policy(rules.decode("utf-8-sig"), url)
 
     async def get(self, url, body=None):
@@ -277,7 +292,7 @@ class PublicGateway:
         origin = urlsplit(url).hostname
         for _ in range(4):
             await self.permitted(url)
-            media, data = await self.read(url, body)
+            media, data = await self._read(url, body)
             if media != "redirect":
                 return url, media, data
             if urlsplit(data).hostname != origin:

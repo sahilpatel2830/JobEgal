@@ -81,6 +81,8 @@ def tenant(url):
             return None
         return h.split(".")[0] + "/" + path[0]
     if h == "boards-api.greenhouse.io":
+        if path[:2] != ["v1", "boards"]:
+            return None
         path = path[2:]
     if h in {
         "api.lever.co",
@@ -88,6 +90,13 @@ def tenant(url):
         "api.ashbyhq.com",
         "api.smartrecruiters.com",
     }:
+        expected = {
+            "lever": ["v0", "postings"],
+            "ashby": ["posting-api", "job-board"],
+            "smartrecruiters": ["v1", "companies"],
+        }
+        if path[:2] != expected[name]:
+            return None
         path = path[2:]
     if (
         name not in ADAPTERS

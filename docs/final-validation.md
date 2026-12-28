@@ -38,3 +38,11 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Check free-only TinySearch, TinyFetch, Map and Scrape contracts, per-URL failures, scope, usage and remaining grants before and after minimal permitted calls.
 - [ ] Compare reported counts and unique IDs. Inspect source links, application destinations without submission, Indian geography, unknown fields, explicit closures and unverified statuses.
 - [ ] Check dashboard evidence, API ledger, cache expiry, cancellation, resume, fairness, idempotence, database backup and retention. Confirm outages and partial sources never imply closure.
+
+### Phase 4 hardening follow-up
+
+- [ ] On authorized infrastructure check two approved hostnames sharing an IP. Verify separate certificate checks, expected SNI and Host, and failure on hostname mismatch. Direct pinned reads ignore environment proxies. Keep them disabled wherever a proxy is mandatory.
+- [ ] Revoke a permitted path with a warm cache, then repeat with refreshed robots rules. Confirm denied pages produce no new observations. Check the 30-minute robots cache window against site requirements.
+- [ ] Review closed then relisted histories. Confirm original closure payloads survive, the newest listing is unverified and no activity is inferred.
+- [ ] Compare field provenance across listing, detail and sparse refreshes. Verify source URLs and extraction IDs against actual evidence.
+- [ ] Reconcile partial results for failed next pages, unsupported ATS markup, cursor gaps and count shortfalls. Check employer and tenant boundaries for application links without submitting applications.

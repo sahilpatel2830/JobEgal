@@ -82,7 +82,12 @@ def structured(data, batch, base, job_context=False):
     next_url = data.get("next") or data.get("nextPageUrl") or data.get("next_url")
     if isinstance(next_url, str):
         add_link(batch, base, next_url, "page")
-    elif data.get("hasMore") or data.get("nextCursor") or next_url:
+    elif (
+        data.get("hasMore")
+        or data.get("nextCursor")
+        or data.get("nextPage")
+        or next_url
+    ):
         batch.issues.append("continuation lacks public URL")
 
 
@@ -228,9 +233,15 @@ def generic(base, content, media="text/html"):
                 pass
         else:
             add_link(batch, base, href)
-    if soup.select_one(".infinite-scroll,[data-cursor],button.load-more") and not any(
-        t["kind"] == "page" for t in batch.follow
-    ):
+    if (
+        soup.select_one(
+            ".infinite-scroll,[data-cursor],button.load-more,.pagination a[href],button[rel=next]"
+        )
+        or soup.find(
+            "button",
+            string=re.compile(r"^\s*(load more|show more|next( page)?)\s*$", re.I),
+        )
+    ) and not any(t["kind"] == "page" for t in batch.follow):
         batch.issues.append("unresolved dynamic pagination")
     return batch
 

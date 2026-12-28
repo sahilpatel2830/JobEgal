@@ -78,3 +78,21 @@ employer-wide completeness. Empty, failed, repeated, truncated or count-deficien
 require follow-up. A failed read never closes jobs. Explicit closure evidence is retained.
 Application URLs and profile hints support manual review. Missing fields remain unknown.
 Ambiguous roles stay visible. Active checks, cross-source matching and CV ranking remain deferred.
+
+## Evidence and transport rules
+
+Pinned direct requests use fresh HTTP/1 connections with the original DNS hostname for TLS
+verification, SNI and Host. Environment proxies and custom environment CA settings are ignored
+for these reads. Leave direct access disabled on networks requiring a proxy. Host and path
+permissions and the current cached robots policy apply before content cache hits. Robots
+rules expire after 30 minutes. Remote changes cannot be detected until refresh.
+
+Each projected field records its source URL, extraction ID, method and confidence under
+`details.field_sources`. Skip missing values and preserve known locations over unknown ones.
+Prefer higher confidence, then detail over summary, then longer descriptive text.
+The latest observation wins remaining ties. Weaker evidence can fill gaps. A newer listing
+after explicit closure changes the displayed observation status and remains unverified.
+Earlier closure payloads stay in the observation history for future review.
+
+Offline TLS regression tests use the OpenSSL CLI to create a short-lived test certificate
+in a temporary directory. No external server is contacted.

@@ -29,7 +29,7 @@ from .extract import generic, markdown, portal
 from .normalize import normalize
 from .ownership import affiliated, candidate, owned, portal_status, start
 from .plan import add, plan
-from .public import Denied, PublicGateway, resolve, safe_url
+from .public import Denied, PublicGateway, pinned_client, resolve, safe_url
 from .store import persist
 
 
@@ -110,14 +110,43 @@ async def read(task, company, state, public, gateway):
     if task.get("adapter"):
         if media != "application/json":
             raise ValueError
+        payload = json.loads(data)
         batch = ADAPTERS[task["adapter"]].parse(
             url,
-            json.loads(data),
+            payload,
             task["board"],
             kind == "detail",
             task.get("offset", 0),
         )
         batch.method = task["adapter"]
+        if isinstance(payload, dict):
+            meta = payload.get("meta") or {}
+            if (
+                payload.get("error")
+                or payload.get("errors")
+                or payload.get("partial")
+                or payload.get("success") is False
+            ):
+                batch.issues.append("partial ATS response")
+            if any(
+                source.get(k)
+                for source in (payload, meta)
+                for k in (
+                    "next",
+                    "nextPage",
+                    "nextCursor",
+                    "hasMore",
+                    "nextPageUrl",
+                    "next_page",
+                    "has_more",
+                )
+            ) and not any(t["kind"] == "page" for t in batch.follow):
+                batch.issues.append("unhandled ATS continuation")
+            if batch.total is None and kind != "detail":
+                batch.total = meta.get(
+                    "total", payload.get("total", payload.get("totalCount"))
+                )
+
     else:
         batch = await asyncio.to_thread(generic, url, data, media)
         if (
@@ -161,6 +190,8 @@ async def read(task, company, state, public, gateway):
                 batch = generic(url, html)
                 batch.method = "browser"
                 batch.issues.append("bounded inline rendering")
+    if detect(url) and not task.get("adapter"):
+        batch.issues.append("generic ATS coverage only")
     return batch, digest, url
 
 
@@ -269,7 +300,9 @@ def process(db, company, page, task, batch, url, record, state, deadline):
                 )
             ):
                 values["identity"] = task["parent_id"]
-            job_id = persist(db, company, page, record, values, raw)
+            job_id = persist(
+                db, company, page, record, values, raw, detail=task["kind"] == "detail"
+            )
             record.extracted += 1
             seen = state["listed"].setdefault(key, [])
             if job_id not in seen:
@@ -359,7 +392,11 @@ async def execute(db, state, scan, run, public, gateway, deadline):
                 raise
             issues = ["extraction failed: " + type(exc).__name__]
         rec.portal_id = page.id if page else None
-        rec.complete = not issues and not batch.follow
+        rec.complete = (
+            not issues
+            and not batch.follow
+            and (rec.reported is None or rec.extracted >= rec.reported)
+        )
         rec.issues = json.dumps(issues)
         db.add(rec)
         state["issues"].extend(issues)
@@ -451,16 +488,17 @@ async def run(
                 checkpoint(db, scan, history, state, "running")
             if not scan.finished_at:
                 try:
-                    async with httpx.AsyncClient(
-                        transport=transport, timeout=10
-                    ) as client:
+                    async with (
+                        httpx.AsyncClient(transport=transport, timeout=10) as client,
+                        pinned_client(transport) as direct,
+                    ):
                         gateway = Gateway(
                             db, settings, scan, client, state["limits"]["api"]
                         )
                         public = PublicGateway(
                             db,
                             history,
-                            client,
+                            direct,
                             settings.vacancy_paths,
                             state["limits"]["http"],
                             resolver,

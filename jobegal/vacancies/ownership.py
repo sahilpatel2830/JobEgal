@@ -1,10 +1,12 @@
+from urllib.parse import urlsplit
+
 from sqlalchemy import select
 
 from jobegal.discovery.providers import now
 from jobegal.intelligence.classify import belongs
 from jobegal.models import CareerPage
 
-from .ats import ADAPTERS, detect, tenant
+from .ats import ADAPTERS, HOSTS, detect, tenant
 from .public import safe_url
 
 
@@ -15,7 +17,13 @@ def owned(company, url):
 
 
 def affiliated(company, url, board):
-    if detect(url):
+    if platform := detect(url):
+        host = urlsplit(url).hostname
+        if platform not in ADAPTERS or platform == "workday":
+            if host != urlsplit(board).hostname:
+                return False
+        elif host not in HOSTS[platform]:
+            return False
         return (
             detect(url) == detect(board)
             and bool(tenant(url))
