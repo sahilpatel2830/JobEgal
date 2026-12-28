@@ -9,6 +9,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class FreeGrant(BaseModel):
     """Manual account check, valid only for a dedicated non-billable quota."""
 
+    account: str = Field(default="default", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    period: Literal["daily", "monthly", "account"] = "monthly"
+    daily_limit: int | None = Field(default=None, ge=0)
+    monthly_limit: int | None = Field(default=None, ge=0)
+    account_limit: int | None = Field(default=None, ge=0)
     confirmed_at: AwareDatetime
     expires_at: AwareDatetime
     hard_free_cap: Literal[True]
@@ -35,4 +40,5 @@ class Settings(BaseSettings):
     tinyfetch_enabled: bool = False
     firecrawl_enabled: bool = False
     permitted_sites: list[str] = []
+    verified_aliases: dict[str, list[str]] = {}
     free_grants: dict[str, "FreeGrant"] = {}

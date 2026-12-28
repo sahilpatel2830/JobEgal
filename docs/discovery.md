@@ -1,7 +1,7 @@
 # On-demand employer discovery
 
 Run from the project root after installing requirements and running `alembic upgrade head`.
-Back up an existing database before upgrading. Downgrading 0002 discards observations, usage
+Back up an existing database before upgrading. Downgrading 0003 deletes unresolved profile history and usage account attribution. Downgrading 0002 discards observations, usage
 metadata and cache fields. Keep the SQLite file and public input files private.
 
 ## Operating modes
@@ -13,7 +13,7 @@ python -m jobegal.discovery maximum --dry-run
 python -m jobegal.discovery resume --run-id RUN_ID --max-duration 120
 ```
 
-- Quick uses a short directory, IT and general search plan and revisits permitted sources from the ten most recently updated records.
+- Quick uses a short directory, IT and general search plan and revisits permitted sources from the ten most recently updated records. It also retries up to ten recent unresolved directory profiles when their exact hosts are permitted.
 - Deep covers all sectors and all strategies except employee signals.
 - Maximum includes all eight groups and requests pages 0 and 1. Locations and group queries are interleaved. Coverage depends on the limits.
 - Add repeated `--query` terms to prioritize searches, or `--site` public URLs for mapping and extraction. These precede the standard plan. Do not put secrets or personal information in queries, records or URLs.
@@ -37,7 +37,7 @@ python -m jobegal.discovery resume --run-id RUN_ID --max-duration 120
 
 TinySearch supplies indexed results. These are query strategies, not privileged directory integrations.
 Third-party directories may omit the employer website, require login or prohibit extraction.
-A title alone on these sites is insufficient. Supply reviewed public evidence or permit specific
+A recognizable directory profile with a title but no matching website remains in Directory leads. It does not count as a company. Supply reviewed public evidence or permit specific
 public hosts for enrichment. No access controls may be bypassed. Do not approve a host unless
 all targeted public paths and provider-assisted access comply with site terms and robots policy.
 The app does not fetch robots rules itself. It does not crawl arbitrary result websites directly.
@@ -49,8 +49,16 @@ in text. Provide organization-only records without personal information. Use tem
 No example companies are seeded. The import trusts the operator's provenance review.
 
 Domain validation uses the bundled public suffix snapshot without network updates. It rejects
-credentials, query strings, ports, private IPs and known portal domains. It retains subdomains
-except www. Titles and labelled links must match the domain brand. Unknown technology and
+credentials, query strings, ports, private IPs and known portal domains. It collapses www, careers, jobs, engineering, blog and about prefixes into the registrable domain.
+Other subdomains remain separate and need explicit aliases. Provider redirects must remain on
+the requested host without HTTPS downgrade. Requested and final URLs are recorded separately.
+The application validates returned metadata and cannot inspect a provider’s internal redirect chain.
+Names use Unicode normalization, punctuation folding and terminal legal suffix removal.
+Only exact normalized brand matches and owner-reviewed aliases qualify. VERIFIED_ALIASES is
+a JSON object keyed by canonical domain with an array of independently confirmed employer
+names as values. Keep it empty until evidence is reviewed. Never add automatic fuzzy aliases.
+Profiles are keyed by source URL and normalized name. A matching website links the profile
+to an employer without marking it verified. Separate listing URLs preserve namesakes. Unknown technology and
 location remain unknown. Classification uses explicit terms in the evidence and can miss synonyms.
 Domain matches aggregate observations. RapidFuzz only flags similar names for review. Matching
 first-party and external attribution can raise confidence to corroborated. This is not proof of ownership.
@@ -87,10 +95,24 @@ For each provider key (tinyfish or firecrawl) the object must contain:
 - hard_free_cap set to true, price_usd equal to zero and available set to the confirmed free units.
 - max_credits mapping each approved operation above to its positive integer worst-case credit count.
 
-Use the same unit across each provider. Omit unknown operations. Confirmations expire within
-24 hours or at the UTC month boundary, whichever comes first. The ledger conservatively subtracts
-all monthly reservations, including failed calls. Unknown reported credit usage stays null.
+Use the same unit across each provider. Omit unknown operations. Set account to a stable nonsecret identifier for the dedicated provider account (default `default`).
+Set period to daily, monthly (default) or account for non-resetting allowances. The available
+field caps that period. Optional daily_limit, monthly_limit and account_limit impose simultaneous
+caps in the same units. The smallest remaining allowance governs. Windows use UTC midnight
+and the first day of the UTC month. Confirmations expire within 24 hours, at expires_at, or
+at an applicable reset, whichever comes first. Account reservations have no automatic reset.
+Legacy unattributed reservations count against every account. All attempts, including failures,
+reserve the full bound. The manual allowance may underuse credits when remaining balances already
+reflect these attempts. Do not change account labels or delete the ledger to reset a quota. Unknown reported credit usage stays null.
 Paid dispatch is prohibited even with a positive monthly budget. Do not change account plans.
+
+## Partial responses
+
+Successful rows survive a malformed sibling. TinyFetch errors are recorded by URL with fixed
+reason codes. The client requests a single URL and rejects unrelated results. Firecrawl requires
+the success envelope. Document warnings, invalid links and rejected results appear in failed
+sources. Responses with valid rows and errors are cached as partial. Error-only fetches are
+recorded as failed. No raw provider error strings are written to the dashboard.
 
 ## Validation boundary
 

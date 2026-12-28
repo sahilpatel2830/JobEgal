@@ -5,7 +5,13 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 
-from jobegal.models import ApiUsage, Company, CompanySource, ScanHistory
+from jobegal.models import (
+    ApiUsage,
+    Company,
+    CompanySource,
+    DirectoryProfile,
+    ScanHistory,
+)
 
 from .providers import now
 
@@ -83,7 +89,19 @@ def report(db, budget):
                 "UTC": item.created_at,
             }
         )
+    pending = [
+        {
+            "Name": p.name,
+            "Source": p.source_url,
+            "Status": "Unverified directory lead",
+            "Evidence": json.loads(p.observations)[-1]["evidence"],
+        }
+        for p in db.scalars(
+            select(DirectoryProfile).where(DirectoryProfile.company_id.is_(None))
+        )
+    ]
     return {
+        "Directory leads": pending,
         "Employers and evidence": employers,
         "Companies by industry": industries,
         "Scan progress": runs,

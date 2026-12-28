@@ -9,13 +9,64 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from jobegal.db import make_engine
-from jobegal.models import ApiUsage, Company, CompanySource, ScanHistory
+from jobegal.models import (
+    ApiUsage,
+    Company,
+    CompanySource,
+    DirectoryProfile,
+    ScanHistory,
+)
 
 from .providers import Blocked, Gateway, now, relevant
-from .strategies import QUERIES, host, leads, normal, plan, similar
+from .strategies import (
+    QUERIES,
+    brand_matches,
+    canonical,
+    host,
+    leads,
+    normal,
+    plan,
+    profile_name,
+    similar,
+)
 
 
-def save_lead(db, lead, task, run_key):
+def remember_profile(db, row, task, scan, aliases):
+    name = profile_name(row, task["group"])
+    if not name or not normal(name):
+        return None
+    identity = dict(
+        source_url=canonical(row.get("requested_url") or row["url"]),
+        normalized_name=normal(name),
+    )
+    profile = db.scalar(select(DirectoryProfile).filter_by(**identity))
+    if profile is None:
+        # A multi-company export may include namesakes under a single listing URL.
+        if (
+            row.get("website")
+            and brand_matches(name, row["website"], aliases)
+            and row.get("text")
+        ):
+            return None
+        profile = DirectoryProfile(**identity, name=name, observations="[]")
+        db.add(profile)
+    history = json.loads(profile.observations)
+    history.append(
+        dict(
+            run=scan.run_key,
+            channel=task["group"],
+            provider=task["op"],
+            query=task.get("query"),
+            checked=task.get("checked") or now().isoformat(),
+            evidence=row.get("text", "")[:600],
+            final_url=row["url"],
+        )
+    )
+    profile.observations = json.dumps(history)
+    return profile
+
+
+def save_lead(db, lead, task, run_key, aliases):
     company = db.scalar(select(Company).filter_by(domain=lead["domain"]))
     if company is None:
         company = Company(
@@ -27,6 +78,11 @@ def save_lead(db, lead, task, run_key):
         db.add(company)
         db.flush()
     else:
+        if normal(company.name) != normal(lead["name"]) and not all(
+            brand_matches(n, lead["website"], aliases)
+            for n in (company.name, lead["name"])
+        ):
+            raise ValueError("conflicting domain identity")
         company.location = company.location or lead["location"]
         company.industry = company.industry or lead["industry"]
     identity = dict(
@@ -111,11 +167,17 @@ def checkpoint(db, scan, state, status):
     db.commit()
 
 
-def enqueue(state, task, url, op):
+def enqueue(state, task, url, op, name=None):
     if not any(t.get("url") == url and t["op"] == op for t in state["tasks"]):
         state["tasks"].insert(
             state["index"] + 1,
-            dict(group=task["group"], query=task.get("query"), url=url, op=op),
+            dict(
+                group=task["group"],
+                query=task.get("query"),
+                url=url,
+                op=op,
+                profile_name=name or task.get("profile_name"),
+            ),
         )
 
 
@@ -135,15 +197,39 @@ async def execute(gateway, state, deadline):
             else:
                 rows = await gateway.get(op, target, task.get("page", 0))
                 task["checked"] = gateway.checked
-            for row in rows:
+            for row in sorted(rows, key=lambda r: "failure" not in r):
+                if (
+                    op in ("fetch", "scrape")
+                    and task.get("profile_name")
+                    and not row.get("failure")
+                ):
+                    row = {**row, "company": task["profile_name"]}
                 if time.monotonic() >= deadline:
                     raise TimeoutError
+                if "failure" in row:
+                    state["errors"].append(
+                        dict(
+                            source=row["url"] or target,
+                            provider=op,
+                            reason=row["failure"],
+                        )
+                    )
+                    continue
+                profile = remember_profile(
+                    db, row, task, scan, gateway.settings.verified_aliases
+                )
                 if (
                     op == "search"
                     and task["group"] != "employee"
                     and host(row["url"]) in gateway.settings.permitted_sites
                 ):
-                    enqueue(state, task, row["url"], "fetch")
+                    enqueue(
+                        state,
+                        task,
+                        row["url"],
+                        "fetch",
+                        profile.name if profile else None,
+                    )
                 for link in row.get("links", [])[:20]:
                     if (
                         relevant(link)
@@ -151,11 +237,28 @@ async def execute(gateway, state, deadline):
                         and op == "map"
                     ):
                         enqueue(state, task, link, "scrape")
-                for lead in leads(row, task["group"]):
+                for lead in leads(
+                    row, task["group"], gateway.settings.verified_aliases
+                ):
+                    lead["requested_url"] = row.get("requested_url", row["url"])
                     if time.monotonic() >= deadline:
                         raise TimeoutError
-                    candidates = save_lead(db, lead, task, scan.run_key)
+                    candidates = save_lead(
+                        db, lead, task, scan.run_key, gateway.settings.verified_aliases
+                    )
                     d = lead["domain"]
+                    if profile and normal(lead["name"]) == profile.normalized_name:
+                        company_id = db.scalar(select(Company.id).filter_by(domain=d))
+                        if profile.company_id is None:
+                            profile.company_id = company_id
+                        elif profile.company_id != company_id:
+                            state["errors"].append(
+                                dict(
+                                    source=profile.source_url,
+                                    provider=op,
+                                    reason="conflicting profile domains",
+                                )
+                            )
                     if candidates:
                         state["candidates"][d] = candidates
                     if d not in state["domains"]:
@@ -239,6 +342,31 @@ async def run(
                 state = initial(
                     mode, records, sites, offline, companies, calls, queries
                 )
+                if mode == "quick" and not offline:
+                    pending = db.scalars(
+                        select(DirectoryProfile)
+                        .where(DirectoryProfile.company_id.is_(None))
+                        .order_by(DirectoryProfile.updated_at.desc())
+                        .limit(10)
+                    )
+                    for profile in pending:
+                        if host(profile.source_url) not in settings.permitted_sites:
+                            continue
+                        origin = json.loads(profile.observations)[-1]
+                        if not any(
+                            t.get("url") == profile.source_url and t["op"] == "fetch"
+                            for t in state["tasks"]
+                        ):
+                            state["tasks"].insert(
+                                0,
+                                dict(
+                                    group=origin["channel"],
+                                    query=origin.get("query"),
+                                    url=profile.source_url,
+                                    op="fetch",
+                                    profile_name=profile.name,
+                                ),
+                            )
                 scan = ScanHistory(run_key=uuid4().hex, module="discovery")
                 db.add(scan)
                 checkpoint(db, scan, state, "running")

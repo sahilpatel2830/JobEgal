@@ -103,6 +103,7 @@ class ScanHistory(Record):
 
 
 class ApiUsage(Record):
+    account: Mapped[str | None]
     credits_reserved: Mapped[int] = mapped_column(server_default="0")
     credits_used: Mapped[int | None]
     outcome: Mapped[str | None]
@@ -119,3 +120,15 @@ class ApiUsage(Record):
         CheckConstraint("cost_usd_micros >= 0"),
         Index("ix_usage_provider_date", "provider", "created_at"),
     )
+
+
+class DirectoryProfile(Record):
+    """A public listing, never counted as an employer on its own."""
+
+    __tablename__ = "directory_profiles"
+    source_url: Mapped[str]
+    name: Mapped[str]
+    normalized_name: Mapped[str]
+    observations: Mapped[str]
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"))
+    __table_args__ = (UniqueConstraint("source_url", "normalized_name"),)

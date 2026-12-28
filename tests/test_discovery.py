@@ -123,7 +123,9 @@ def test_request_parsing():
     assert (
         request("map", SITE, 0, "fixture").headers["Authorization"] == "Bearer fixture"
     )
-    assert parse("map", {"links": [{"url": SITE}, SITE]}, SITE)[0]["links"] == [
+    assert parse("map", {"success": True, "links": [{"url": SITE}, SITE]}, SITE)[0][
+        "links"
+    ] == [
         SITE,
         SITE,
     ]
@@ -221,16 +223,17 @@ def test_fallback_and_map(settings, monkeypatch):
     def reply(req):
         if req.url.path == "/v2/map":
             return httpx.Response(
-                200, json={"links": [SITE + "/about", SITE + "/legal"]}
+                200, json={"success": True, "links": [SITE + "/about", SITE + "/legal"]}
             )
         assert req.url.path == "/v2/scrape"
         return httpx.Response(
             200,
             json={
+                "success": True,
                 "data": {
                     "markdown": "Food and FMCG",
                     "metadata": {"title": "Example", "creditsUsed": 1},
-                }
+                },
             },
         )
 

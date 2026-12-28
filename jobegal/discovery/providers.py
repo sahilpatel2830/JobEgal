@@ -6,6 +6,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -14,7 +15,7 @@ from sqlalchemy import func, select
 from jobegal.logging_config import application_logger
 from jobegal.models import ApiUsage
 
-from .strategies import domain, host, normal, suffix
+from .strategies import brand_matches, canonical, host
 
 URLS = {
     "search": "https://api.search.tinyfish.ai/",
@@ -57,48 +58,128 @@ def request(op, target, page, key):
     return httpx.Request("POST", URLS[op], headers=headers, json=body)
 
 
+def failure(url, reason):
+    # Never persist provider error strings, which may include credentials.
+    return dict(url=url if host(url) else None, text="", failure=reason)
+
+
+def link_list(items, issues, target):
+    links = []
+    if not isinstance(items, list):
+        issues.append(failure(target, "invalid links"))
+        return links
+    for entry in items:
+        url = entry.get("url") if isinstance(entry, dict) else entry
+        if not host(url) or (isinstance(entry, dict) and entry.get("error")):
+            issues.append(failure(url, "invalid or failed link"))
+        else:
+            links.append(canonical(url))
+    return links
+
+
 def parse(op, data, target):
     if not isinstance(data, dict) or data.get("success") is False:
         raise ValueError
-    if op == "search":
-        if "-site:linkedin.com" in target:
-            # Discard personal snippets before caching. Keep only site brand matches.
-            public = []
-            for hit in data["results"]:
-                url = hit["url"]
-                brand = re.split(r"\s+[|–—-]\s+", hit["title"])[0]
-                if (
-                    domain(url)
-                    and normal(brand).replace(" ", "")
-                    == suffix(host(url)).domain.replace("-", "")
-                    and re.search(r"/(team|engineering|people|about)(/)?$", url, re.I)
-                ):
-                    public.append(dict(url=url, title=brand, text=brand + " " + url))
-            return public
-        return [
-            dict(url=r["url"], title=r["title"], text=r["snippet"])
-            for r in data["results"]
-            if host(r["url"])
-        ]
-    if op == "map":
-        links = [x if isinstance(x, str) else x["url"] for x in data["links"]]
-        return [dict(url=target, text="", links=links)]
-    if op == "fetch":
-        r = data["results"][0]
-        url = r.get("final_url") or r["url"]
-        title = r.get("title")
-        text = r["text"]
-    else:
-        r = data["data"]
-        meta = r.get("metadata") or {}
-        if int(meta.get("statusCode", 200)) >= 400:
-            raise ValueError
-        url = meta.get("url") or meta.get("sourceURL") or target
-        title = meta.get("title")
-        text = r["markdown"]
-    if host(url) != host(target) or not text:
+    if op in {"map", "scrape"} and data.get("success") is not True:
         raise ValueError
-    return [dict(url=url, title=title or "", text=text, links=r.get("links") or [])]
+    rows = []
+    issues = []
+    errors = data.get("errors") or []
+    if not isinstance(errors, list):
+        raise ValueError
+    for error in errors:
+        issues.append(
+            failure(
+                error.get("url") if isinstance(error, dict) else target,
+                "provider URL error",
+            )
+        )
+    if data.get("warning"):
+        issues.append(failure(target, "provider warning"))
+    if op == "map":
+        links = link_list(data["links"], issues, target)
+        rows.append(dict(url=target, text="", links=links))
+    else:
+        entries = (
+            [data["data"]]
+            if op == "scrape"
+            else data.get("results", [] if issues else None)
+        )
+        if not isinstance(entries, list):
+            raise ValueError
+        for item in entries:
+            url = target
+            try:
+                if not isinstance(item, dict) or item.get("error"):
+                    raise ValueError
+                if op == "search":
+                    url = item["url"]
+                    title = item["title"]
+                    if (
+                        not host(url)
+                        or not isinstance(title, str)
+                        or not isinstance(item["snippet"], str)
+                    ):
+                        raise ValueError
+                    if "-site:linkedin.com" in target:
+                        brand = re.split(r"\s+[|–—-]\s+", title)[0]
+                        if brand_matches(brand, url) and re.search(
+                            r"/(team|engineering|people|about)/?$", url, re.I
+                        ):
+                            rows.append(
+                                dict(url=url, title=brand, text=brand + " " + url)
+                            )
+                    else:
+                        rows.append(dict(url=url, title=title, text=item["snippet"]))
+                    continue
+                if op == "fetch":
+                    url = item["url"]
+                    if canonical(url) != canonical(target):
+                        raise ValueError
+                    url = item.get("final_url") or url
+                    title = item.get("title")
+                    content = item["text"]
+                else:
+                    meta = item.get("metadata") or {}
+                    if not 200 <= int(meta.get("statusCode", 200)) < 300 or meta.get(
+                        "error"
+                    ):
+                        raise ValueError
+                    if meta.get("sourceURL") and canonical(
+                        meta["sourceURL"]
+                    ) != canonical(target):
+                        raise ValueError
+                    url = meta.get("url") or meta.get("sourceURL") or target
+                    title = meta.get("title")
+                    content = item["markdown"]
+                if (
+                    host(url) != host(target)
+                    or not isinstance(content, str)
+                    or not content.strip()
+                    or not isinstance(title or "", str)
+                ):
+                    raise ValueError
+                if (
+                    urlsplit(target).scheme == "https"
+                    and urlsplit(url).scheme != "https"
+                ):
+                    raise ValueError
+                if item.get("warning"):
+                    issues.append(failure(target, "document warning"))
+                rows.append(
+                    dict(
+                        url=canonical(url),
+                        requested_url=target,
+                        title=title or "",
+                        text=content,
+                        links=link_list(item.get("links", []), issues, target),
+                    )
+                )
+            except (TypeError, KeyError, ValueError, AttributeError):
+                issues.append(failure(url, "invalid or denied result"))
+    if not rows and op in {"fetch", "scrape"} and not data.get("errors"):
+        raise ValueError
+    return rows + issues
 
 
 def allowance(settings, session, provider, op):
@@ -110,7 +191,7 @@ def allowance(settings, session, provider, op):
     ):
         raise Blocked("unverified or stale free quota")
     credits = grant.max_credits.get(op, 0)
-    month = now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month = utc.replace(tzinfo=None, day=1, hour=0, minute=0, second=0, microsecond=0)
     spent = (
         session.scalar(
             select(func.sum(ApiUsage.cost_usd_micros)).where(
@@ -125,23 +206,31 @@ def allowance(settings, session, provider, op):
         raise Blocked("paid budget rejected")
     if credits <= 0 or grant.price_usd != 0:
         raise Blocked("unknown or paid pricing")
-    # Count the whole UTC month, including failed and interrupted attempts.
-    used = (
-        session.scalar(
-            select(func.sum(ApiUsage.credits_reserved)).where(
-                ApiUsage.provider == provider,
-                ApiUsage.created_at >= month,
-            )
-        )
-        or 0
+    day = month.replace(day=utc.day)
+    windows = {"daily": day, "monthly": month, "account": None}
+    limits = {
+        "daily": grant.daily_limit,
+        "monthly": grant.monthly_limit,
+        "account": grant.account_limit,
+    }
+    primary = limits[grant.period]
+    limits[grant.period] = (
+        grant.available if primary is None else min(primary, grant.available)
     )
-    # Require a fresh confirmation at a UTC month boundary too.
-    if grant.confirmed_at.astimezone(UTC).date().replace(day=1) != utc.date().replace(
-        day=1
-    ):
-        raise Blocked("new month requires quota confirmation")
-    if used + credits > grant.available:
-        raise Blocked("free quota exhausted")
+    for kind, start in windows.items():
+        limit = limits[kind]
+        if limit is None:
+            continue
+        usage = select(func.sum(ApiUsage.credits_reserved)).where(
+            ApiUsage.provider == provider,
+            (ApiUsage.account == grant.account) | ApiUsage.account.is_(None),
+        )
+        if start:
+            if grant.confirmed_at.astimezone(UTC).replace(tzinfo=None) < start:
+                raise Blocked("new quota period requires confirmation")
+            usage = usage.where(ApiUsage.created_at >= start)
+        if (session.scalar(usage) or 0) + credits > limit:
+            raise Blocked("free quota exhausted")
     return credits
 
 
@@ -179,12 +268,20 @@ class Gateway:
             or host(target) not in cfg.permitted_sites
         ):
             raise Blocked("site permission missing")
-        digest = hashlib.sha256(json.dumps([op, target, page]).encode()).hexdigest()
+        legacy_key = hashlib.sha256(json.dumps([op, target, page]).encode()).hexdigest()
+        if op != "search":
+            target = canonical(target)
+        grant = cfg.free_grants.get(provider)
+        digest = hashlib.sha256(
+            json.dumps(
+                ["v2", grant.account if grant else None, op, target, page]
+            ).encode()
+        ).hexdigest()
         cached = db.scalar(
             select(ApiUsage)
             .where(
                 ApiUsage.cache_key == digest,
-                ApiUsage.outcome == "ok",
+                ApiUsage.outcome.in_(["ok", "partial"]),
                 ApiUsage.created_at > now() - timedelta(hours=24),
             )
             .order_by(ApiUsage.id.desc())
@@ -231,13 +328,17 @@ class Gateway:
             bound = allowance(cfg, db, provider, op)
             await asyncio.sleep(0)
             if db.scalar(
-                select(ApiUsage.id).filter_by(cache_key=digest, outcome="uncertain")
+                select(ApiUsage.id).where(
+                    ApiUsage.cache_key.in_([digest, legacy_key]),
+                    ApiUsage.outcome == "uncertain",
+                )
             ):
                 raise Blocked("unsettled attempt requires review")
             item = ApiUsage(
                 scan_id=self.scan.id,
                 request_key=uuid4().hex,
                 provider=provider,
+                account=cfg.free_grants[provider].account,
                 operation=op,
                 credits_reserved=bound,
                 cache_key=digest,
@@ -254,14 +355,8 @@ class Gateway:
                 )
                 response.raise_for_status()
                 data = response.json()
-                rows = parse(op, data, target)
-                for row in rows:
-                    if (
-                        not isinstance(row.get("text"), str)
-                        or not isinstance(row.get("title", ""), str)
-                        or not isinstance(row.get("links", []), list)
-                    ):
-                        raise ValueError
+                if not isinstance(data, dict):
+                    raise ValueError
                 count = data.get(
                     "creditsUsed",
                     (data.get("data") or {}).get("metadata", {}).get("creditsUsed")
@@ -274,11 +369,16 @@ class Gateway:
                         item.credits_reserved = count
                         self.disabled.add(provider)
                         raise ValueError
+                rows = parse(op, data, target)
                 item.payload = json.dumps(rows)
                 if key.get_secret_value() in item.payload:
                     item.payload = None
                     raise ValueError
-                item.outcome = "ok"
+                item.outcome = (
+                    "partial" if any("failure" in row for row in rows) else "ok"
+                )
+                if rows and all("failure" in row for row in rows):
+                    item.outcome = "failed"
                 db.commit()
                 return rows
             except httpx.HTTPStatusError as exc:

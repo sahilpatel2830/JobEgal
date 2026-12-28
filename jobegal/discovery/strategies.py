@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from itertools import zip_longest
 from urllib.parse import urlsplit
 
 import tldextract
@@ -93,15 +94,15 @@ def plan(mode):
         groups = ["IT", "directory", "search"]
     elif mode == "deep":
         groups.remove("employee")
+    templates = [QUERIES[g][:1] if mode == "quick" else QUERIES[g] for g in groups]
     for page in range(2 if mode == "maximum" else 1):
-        for i in range(1 if mode == "quick" else max(map(len, QUERIES.values()))):
+        for batch in zip_longest(*templates):
             for place in PROFILE.locations:
-                for group in groups:
-                    if i >= len(QUERIES[group]):
-                        continue
-                    yield dict(
-                        group=group, query=f'{QUERIES[group][i]} "{place}"', page=page
-                    )
+                for group, template in zip(groups, batch, strict=True):
+                    if template is not None:
+                        yield dict(
+                            group=group, query=f'{template} "{place}"', page=page
+                        )
 
 
 suffix = tldextract.TLDExtract(
@@ -116,14 +117,14 @@ DIRECTORIES = set(
 
 
 def host(url):
-    if not isinstance(url, str) or re.search(r"[\s\\@]", url):
+    if not isinstance(url, str) or re.search(r"[\s\\@\x00-\x1f\x7f]", url):
         return None
     try:
         p = urlsplit(url)
         h = (p.hostname or "").rstrip(".").encode("idna").decode()
         if (
             p.scheme not in {"https", "http"}
-            or p.port
+            or p.port is not None
             or p.query
             or p.fragment
             or not re.fullmatch(
@@ -147,11 +148,62 @@ def host(url):
 def domain(url):
     h = host(url)
     if h and not any(h == d or h.endswith("." + d) for d in DIRECTORIES):
-        return h.removeprefix("www.")
+        parts = suffix(h)
+        if parts.subdomain in {
+            "www",
+            "careers",
+            "jobs",
+            "engineering",
+            "blog",
+            "about",
+        }:
+            return parts.top_domain_under_public_suffix
+        return h
+
+
+def canonical(url):
+    h = host(url)
+    if not h:
+        raise ValueError("invalid public URL")
+    p = urlsplit(url)
+    return f"{p.scheme}://{h}{p.path if p.path != '/' else ''}"
+
+
+LEGAL = re.compile(
+    r"\s+(?:(?:pvt|private)\s+(?:limited|ltd)|limited|ltd|llp|l l p|llc|l l c|incorporated|inc|corporation|corp|plc|gmbh|pvt ltd)$"
+)
+
+
+def words(name):
+    text = unicodedata.normalize("NFKC", name).casefold().replace("&", " and ")
+    text = re.sub(r"[.’']", "", text)
+    return " ".join(re.findall(r"[^\W_]+", text))
 
 
 def normal(name):
-    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", name).casefold()))
+    return LEGAL.sub("", words(name))
+
+
+def profile_name(row, group):
+    if group == "employee":
+        return None
+    if row.get("company"):
+        return row["company"].strip()
+    source = row["url"]
+    if not host(source) or not (
+        host(source).removeprefix("www.") in DIRECTORIES or group == "directory"
+    ):
+        return None
+    if not re.search(
+        r"/(?:profiles?|companies|company|members?|employers?|listing|startup|organization|firms?)/[^/]+",
+        urlsplit(source).path,
+        re.I,
+    ):
+        return None
+    title = re.split(r"\s+[|–—-]\s+|,?\s+Reviews\b", row.get("title", ""), flags=re.I)[
+        0
+    ].strip()
+    return title or None
 
 
 def similar(a, b):
@@ -169,41 +221,56 @@ def classify(text):
     )
 
 
-def brand_matches(name, url):
-    if not domain(url):
+def brand_matches(name, url, aliases=None):
+    d = domain(url)
+    if not d or not normal(name):
         return False
-    brand = re.sub(
-        r"\s+(?:(?:pvt|private) )?(?:limited|ltd|llc|inc|corp)$", "", normal(name)
+    if any(normal(name) == normal(a) for a in (aliases or {}).get(d, [])):
+        return True
+    parts = suffix(d)
+    if parts.subdomain:
+        return False
+    return any(
+        n.replace(" ", "") == parts.domain.replace("-", "")
+        for n in (words(name), normal(name))
     )
-    return brand.replace(" ", "") == suffix(host(url)).domain.replace("-", "")
 
 
-def leads(row, group):
+def leads(row, group, aliases=None):
     """Require explicit public records, labelled links or brand/domain agreement."""
-    source = row["url"]
-    if not host(source):
+    if not host(row["url"]):
         return
+    source = canonical(row["url"])
     text = row.get("text", "")
     pairs = []
-    if row.get("company") and row.get("website"):
+    if (
+        row.get("company")
+        and row.get("website")
+        and brand_matches(row["company"], row["website"], aliases)
+    ):
         pairs.append((row["company"], row["website"], text))
     else:
         titles = re.split(r"\s+[|–—-]\s+", row.get("title", ""))
+        profile = profile_name(row, group)
+        if profile:
+            titles = [profile]
         for title in titles:
-            if brand_matches(title, source):
+            if not profile and brand_matches(title, source, aliases):
                 pairs.append((title, source, text))
                 break
         # A directory title alone is insufficient. Require an explicit website link.
-        if group != "employee" and not domain(source):
-            for site in re.findall(r"https?://[a-zA-Z0-9.-]+(?:/[^\s)]*)?", text):
+        if group != "employee" and (profile or not domain(source)):
+            for site in re.findall(r"https?://[^\s)<>]+", text):
                 for title in titles:
-                    if brand_matches(title, site):
+                    if brand_matches(title, site, aliases):
                         pairs.append((title, site, text))
         for line in text.splitlines() if group != "employee" else []:
             for name, site in re.findall(
                 r"\[([^\]]{2,100})\]\((https?://[^)]+)\)", line
             ):
-                if brand_matches(name, site):
+                if brand_matches(name, site, aliases) and (
+                    not profile or normal(profile) == normal(name)
+                ):
                     pairs.append((name, site, line))
     seen = set()
     for name, site, evidence in pairs:
@@ -226,9 +293,10 @@ def leads(row, group):
             if suffix(host(source)).top_domain_under_public_suffix
             != suffix(d).top_domain_under_public_suffix
             else "first-party"
-            if brand_matches(name, source)
+            if brand_matches(name, source, aliases)
             else "reported",
             source_url=source,
+            website=canonical(site),
             evidence=evidence[:600],
             industry=classify(evidence),
             location=location,

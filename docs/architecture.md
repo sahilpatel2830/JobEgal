@@ -22,7 +22,7 @@ Matches inherit attribution from jobs. A domain key assumes one employer per can
 ## Discovery
 
 Revision 0002 adds JSON observation history to company_sources and reservation, reported credits,
-outcome, cache and cooldown fields to api_usage. No new database service is required.
+outcome, cache and cooldown fields to api_usage. Revision 0003 adds directory_profiles for unresolved evidence and account attribution on api_usage. No new database service is required.
 The manual CLI in jobegal/discovery uses the same settings and engine as the read-only dashboard.
 The planner emits source-specific queries. The gateway handles HTTPX, free quota checks and cached
 provider results. The runner commits evidence and cursor advancement together. A file lock prevents
