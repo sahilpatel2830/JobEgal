@@ -1,6 +1,6 @@
 # Architecture
 
-JobEgal is a personal Python package with five local entry points including manual discovery, intelligence and vacancy CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
+JobEgal is a personal Python package with six local entry points including manual discovery, intelligence, vacancy and verification CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
 
 ## Persistence
 
@@ -23,7 +23,7 @@ Matches inherit attribution from jobs. A domain key assumes one employer per can
 
 Revision 0002 adds JSON observation history to company_sources and reservation, reported credits,
 outcome, cache and cooldown fields to api_usage. Revision 0003 adds directory_profiles for unresolved evidence and account attribution on api_usage. No new database service is required.
-The manual CLI in jobegal/discovery uses the same settings and engine as the read-only dashboard.
+The manual CLI in jobegal/discovery uses the same settings and engine as the dashboard.
 The planner emits source-specific queries. The gateway handles HTTPX, free quota checks and cached
 provider results. The runner commits evidence and cursor advancement together. A file lock prevents
 two local runners sharing the same database from racing a reservation. Report projections group the
@@ -68,3 +68,19 @@ vacancy_observations preserves one extracted payload per job and attempt. The ru
 observations with the queue cursor under the shared database lock. A cancelled or timed-out
 step can replay from that cursor. The dashboard reads these tables without running discovery.
 See [operation and limitations](vacancies.md).
+
+## Verification and duplicate review
+
+Main merge 5429b88 includes the Phase 4 HTTP and evidence fixes in 8c2dd97.
+Phase 5 records extraction origin and original observation time to distinguish cache
+replays from direct reads. It also checks tenant and requisition compatibility on legacy
+identity collisions. Ambiguous pre-existing consolidated rows require manual review.
+
+Revision 0006 adds job_verifications, duplicate_pairs and canonical_members.
+Scan_history records the ordered selection and limits. Vacancy_scans supplies the resume
+cursor and the foreign key for the existing direct-request ledger. Provider reservations
+continue through api_usage. Each verification row stores previous and resulting state,
+evidence timeline, scoring, last confirmed listing and next manual review date.
+The scan and job combination is unique. Each ordered pair is unique. The membership
+table maps each consolidated job to one original canonical job. It can be rebuilt
+without deleting a vacancy. See [verification](verification.md).

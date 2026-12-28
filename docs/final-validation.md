@@ -46,3 +46,20 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Review closed then relisted histories. Confirm original closure payloads survive, the newest listing is unverified and no activity is inferred.
 - [ ] Compare field provenance across listing, detail and sparse refreshes. Verify source URLs and extraction IDs against actual evidence.
 - [ ] Reconcile partial results for failed next pages, unsupported ATS markup, cursor gaps and count shortfalls. Check employer and tenant boundaries for application links without submitting applications.
+
+## Phase 5 after Phase 7 approval
+
+- [ ] Back up the database. Validate 0006 against existing evidence, legacy tenant collisions, ownership and original observation times. Verify restore and rollback on a copy.
+- [ ] Sample IT and non-IT employer sites, subsidiaries, regional domains and attributed ATS tenants. Inspect collisions, secondary sources and evidence of employer authorization.
+- [ ] Compare permitted ATS membership and official detail pages with public application availability. Check HTTPS, SNI, proxy policy, paths, redirects, soft 404s, blocked logins, and form ownership without submitting anything.
+- [ ] Check partial, filtered, cached, repeated and complete board scans against counts. Reconcile UTC publication, observed, closing, verification and review timestamps. Check closure, conflict, inferred absence and reopening sequences.
+- [ ] Confirm provider permissions, current verified free grants and zero billing before each minimal test. Validate quota exhaustion, cooldowns, request counts, cancellation and resume. Simulate outages and 429s without inducing them.
+- [ ] Review scoring reasons, due selection, separate requisitions, similar names, location sets, boilerplate, cross-source duplicates and bridge cases against hand-reviewed evidence. Check canonical precedence and dashboard confirm, reject and reset actions.
+- [ ] Reconcile canonical IDs with original sources, observations and alternate links. Check uncertain jobs and missing values in version 1 output. Verify no scheduled tasks or CV processing.
+
+### Phase 5 hardening follow-up after live approval
+
+- [ ] Inspect clusters containing official active, expired, closed and reopened members. Check member evidence, field origins, uncertainty, missing bounds and withheld application links against each original.
+- [ ] Compare indexed results to exhaustive matching on a small reviewed sample with partial identifiers, cross-source title changes and varied departments. Measure dense missing-ID blocks separately from the synthetic benchmark.
+- [ ] Validate shared application URLs, generic redirects, tenant rejection, soft 404s, transient failures and independent listings. Replay observations in reverse chronological order and check freshness cutoffs without submitting forms.
+- [ ] Verify scoped reruns and review decisions leave unrelated memberships unchanged. Check the version 1 interface against dashboard decisions and source history.

@@ -368,6 +368,13 @@ async def execute(db, state, scan, run, public, gateway, deadline):
                 raise Denied("unconfirmed ownership")
             rec.url = task["url"]
             batch, rec.digest, url = await read(task, company, state, public, gateway)
+            if state["offline"]:
+                rec.origin = "import"
+            elif batch.method in {"fetch", "scrape", "map", "search"}:
+                rec.origin = "provider"
+            else:
+                rec.origin = "cache" if public.cached_at else "direct"
+                rec.observed_at = public.cached_at or now()
             if not page and batch.jobs and owned(company, url):
                 page = candidate(db, company, url, url)
             db.add(rec)

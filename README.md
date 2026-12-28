@@ -4,6 +4,13 @@ A personal workspace for finding software engineering and AI opportunities beyon
 Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
 Employer discovery records employers and evidence only. Phase 4 separately extracts unverified listings.
 
+## Review vacancies
+
+Run migrations through 0006. Preview the selection with
+`python -m jobegal.verification quick --dry-run`. The [verification guide](docs/verification.md)
+covers manual scans, evidence imports, reversible consolidation and the canonical read interface.
+Direct and provider request limits default to zero. Keep live testing deferred through Phase 7.
+
 ## Discover vacancies
 
 After migrations, preview the queue with `python -m jobegal.vacancies quick --dry-run`.

@@ -209,6 +209,8 @@ class VacancyScan(Record):
 
 
 class Extraction(Record):
+    origin: Mapped[str | None]
+    observed_at: Mapped[datetime | None]
     __tablename__ = "vacancy_extractions"
     run_id: Mapped[int] = mapped_column(ForeignKey("vacancy_scans.id"), index=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
@@ -242,3 +244,39 @@ class PublicRequest(Record):
     media: Mapped[str | None]
     content: Mapped[bytes | None]
     retry_after: Mapped[datetime | None]
+
+
+class Verification(Record):
+    __tablename__ = "job_verifications"
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scan_history.id"))
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    previous: Mapped[str]
+    state: Mapped[str] = mapped_column(index=True)
+    score: Mapped[int]
+    evidence: Mapped[str]
+    listed_at: Mapped[datetime | None]
+    due: Mapped[datetime | None] = mapped_column(index=True)
+    __table_args__ = (
+        UniqueConstraint("scan_id", "job_id"),
+        CheckConstraint("score BETWEEN 0 AND 100"),
+    )
+
+
+class Pair(Record):
+    __tablename__ = "duplicate_pairs"
+    left_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"))
+    right_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    level: Mapped[str] = mapped_column(index=True)
+    reasons: Mapped[str]
+    review: Mapped[str | None]
+    __table_args__ = (
+        UniqueConstraint("left_id", "right_id"),
+        CheckConstraint("left_id < right_id"),
+    )
+
+
+class Membership(Record):
+    __tablename__ = "canonical_members"
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), unique=True)
+    canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    reason: Mapped[str]

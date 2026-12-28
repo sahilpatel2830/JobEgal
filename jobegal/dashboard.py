@@ -11,10 +11,11 @@ from jobegal.logging_config import application_logger
 from jobegal.models import Company, Job, ScanHistory
 from jobegal.vacancies.report import report as vacancies_report
 from jobegal.vacancies.report import show as show_vacancies
+from jobegal.verification.report import show as show_verification
 
 st.set_page_config(page_title="JobEgal", page_icon="🔎")
 st.title("JobEgal")
-st.caption("Personal job discovery  ·  Phase 4")
+st.caption("Personal job discovery  ·  Phase 5")
 settings = Settings()
 engine = make_engine(settings)
 try:
@@ -48,6 +49,7 @@ else:
     else:
         st.caption("No observations for this view.")
     show_vacancies(vacancies)
+    show_verification(engine, settings)
     st.subheader("Discovery and usage")
     for tab, (label, rows) in zip(st.tabs(list(tables)), tables.items(), strict=True):
         with tab:
