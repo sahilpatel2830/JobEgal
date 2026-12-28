@@ -3,12 +3,36 @@ import json
 from sqlalchemy import select
 
 from jobegal.discovery.providers import now
-from jobegal.models import Job, VacancyObservation
+from jobegal.models import CareerPage, Job, VacancyObservation
+
+from .ats import tenant
 
 
 def persist(db, company, page, extraction, values, raw, *, detail=False):
     identity = values["identity"]
     job = db.scalar(select(Job).filter_by(company_id=company.id, identity=identity))
+    # Retain legacy identities only for their original tenant and requisition.
+    scope = tenant(page.url) if page else tenant(values["posting_url"])
+
+    def compatible(existing):
+        portal = (
+            db.get(CareerPage, existing.career_page_id)
+            if existing.career_page_id
+            else None
+        )
+        return tenant(
+            portal.url if portal else existing.posting_url or existing.url
+        ) == scope and not (
+            existing.requisition
+            and values["requisition"]
+            and existing.requisition != values["requisition"]
+        )
+
+    if job and not compatible(job):
+        identity = values["identity"] = json.dumps(
+            [*json.loads(identity)[:3], scope, values["requisition"]]
+        )
+        job = db.scalar(select(Job).filter_by(company_id=company.id, identity=identity))
     if not job and values["external_id"]:
         job = db.scalar(
             select(Job).filter_by(
@@ -18,6 +42,8 @@ def persist(db, company, page, extraction, values, raw, *, detail=False):
                 posting_url=values["posting_url"],
             )
         )
+        if job and not compatible(job):
+            job = None
         if job:
             values["identity"] = job.identity
     if (
@@ -36,7 +62,7 @@ def persist(db, company, page, extraction, values, raw, *, detail=False):
             )
             .limit(2)
         ).all()
-        if len(matches) == 1:
+        if len(matches) == 1 and compatible(matches[0]):
             job = matches[0]
             values["identity"] = job.identity
     if not job:
@@ -48,8 +74,9 @@ def persist(db, company, page, extraction, values, raw, *, detail=False):
             locator += "#job-" + hashlib.sha256(identity.encode()).hexdigest()
         job = Job(company_id=company.id, url=locator)
         db.add(job)
-    merge_fields(job, values, extraction, page, detail)
-    job.last_seen = now()
+    if not job.id or extraction.origin != "cache":
+        merge_fields(job, values, extraction, page, detail)
+        job.last_seen = extraction.observed_at or now()
     db.flush()
     if not db.scalar(
         select(VacancyObservation.id).filter_by(
@@ -126,8 +153,17 @@ def merge_fields(job, values, extraction, page, detail):
             previous[field] = value
     # Status describes the most recent observation, independent of content quality.
     if job.status == "explicitly closed" and values["status"] != "explicitly closed":
-        job.verification_status = "unverified"
-        job.verified_at = None
+        job.verification_status = (
+            "reopened candidate"
+            if job.verification_status
+            in {"explicitly closed", "expired", "inferred closed"}
+            else "unverified"
+        )
+    if values["status"] == "explicitly closed" and job.verification_status in {
+        "verified listed",
+        "verified application available",
+    }:
+        job.verification_status = "pending verification"
     job.status = values["status"]
     sources["status"] = origin
     job.details = json.dumps(previous)

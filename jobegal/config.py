@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from jobegal.intelligence.policy import Policy
+from jobegal.verification.policy import VerificationPolicy
 
 
 class FreeGrant(BaseModel):
@@ -25,6 +26,7 @@ class FreeGrant(BaseModel):
 
 
 class Settings(BaseSettings):
+    verification: VerificationPolicy = Field(default_factory=VerificationPolicy)
     intelligence: Policy = Field(default_factory=Policy)
     model_config = SettingsConfigDict(
         env_file=".env",

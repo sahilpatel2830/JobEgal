@@ -81,6 +81,7 @@ def report(db):
         }
         for r, s in db.execute(
             select(ScanHistory, VacancyScan)
+            .where(ScanHistory.module == "vacancies")
             .join(VacancyScan)
             .order_by(VacancyScan.id.desc())
         )
@@ -122,7 +123,7 @@ def show(data):
     rows, tables = data
     st.subheader(f"Discovered vacancies · {len(rows)}")
     st.caption(
-        "Listings are unverified. An application link does not establish that applications are open."
+        "Check verification evidence before applying. An application link does not establish that applications are open."
     )
     if rows:
         title = st.text_input("Job title").casefold()

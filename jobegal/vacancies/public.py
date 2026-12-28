@@ -151,6 +151,7 @@ class PublicGateway:
         self.db, self.run, self.client = db, run, client
         self.paths, self.limit, self.resolver = paths, limit, resolver
         self.delay = {}
+        self.cached_at = None
 
     async def _read(self, url, body=None, robots=False):
         if not robots:
@@ -169,6 +170,8 @@ class PublicGateway:
             )
             .order_by(PublicRequest.id.desc())
         )
+        if not robots:
+            self.cached_at = cached.created_at if cached else None
         if cached:
             return cached.media, cached.content
         for attempt in range(2):
