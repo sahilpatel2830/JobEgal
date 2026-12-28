@@ -1,6 +1,6 @@
 # Architecture
 
-JobEgal is a personal Python package with four local entry points including manual discovery and intelligence CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
+JobEgal is a personal Python package with five local entry points including manual discovery, intelligence and vacancy CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
 
 ## Persistence
 
@@ -48,3 +48,23 @@ commits conservative quota reservations before dispatch. Intelligence requests u
 cache namespace because their stored responses contain only selected organizational excerpts and links.
 The Streamlit projections reevaluate freshness without starting a scan or updating stored rows.
 Career candidates reuse career_pages. No job rows are created. See [intelligence](intelligence.md).
+
+## Vacancy discovery
+
+Main at `87d5928` includes Phase 3 correction `6f7ac5c`. The intelligence scorer
+tiers primary, supporting and general technologies and recognizes corroborated domains.
+The vacancy planner consumes that assessment when present. Unscored employers remain eligible.
+
+Revision 0005 extends career_pages with tenant, ownership and check metadata. Jobs retain their
+legacy locator and gain employer-scoped identity, posting and application URLs, external IDs,
+normalized fields and JSON details. The identity uses platform and external ID, then requisition
+or stable URL. A listing can retain its URL identity as detail evidence adds an ID.
+A locator fragment disambiguates different IDs sharing a URL. The separate posting URL stays intact.
+
+Each scan_history checkpoint owns a vacancy_scans summary. Public requests are reserved and
+committed before dispatch in public_requests, independently of the existing api_usage ledger.
+A vacancy_extractions row records each source attempt, digest, counters and limitations.
+vacancy_observations preserves one extracted payload per job and attempt. The runner commits
+observations with the queue cursor under the shared database lock. A cancelled or timed-out
+step can replay from that cursor. The dashboard reads these tables without running discovery.
+See [operation and limitations](vacancies.md).

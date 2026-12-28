@@ -9,10 +9,12 @@ from jobegal.discovery.report import report
 from jobegal.intelligence.report import report as intelligence_report
 from jobegal.logging_config import application_logger
 from jobegal.models import Company, Job, ScanHistory
+from jobegal.vacancies.report import report as vacancies_report
+from jobegal.vacancies.report import show as show_vacancies
 
 st.set_page_config(page_title="JobEgal", page_icon="🔎")
 st.title("JobEgal")
-st.caption("Personal job discovery  ·  Phase 3")
+st.caption("Personal job discovery  ·  Phase 4")
 settings = Settings()
 engine = make_engine(settings)
 try:
@@ -24,6 +26,7 @@ try:
         with Session(conn) as db:
             tables, remaining = report(db, settings.budget_usd)
             research = intelligence_report(db, settings.intelligence)
+            vacancies = vacancies_report(db)
 except SQLAlchemyError:
     application_logger().warning("dashboard.database_unavailable")
     st.error("Cannot load the database. Check JOBEGAL_DB and run alembic upgrade head.")
@@ -44,6 +47,7 @@ else:
         st.dataframe(research[view], hide_index=True)
     else:
         st.caption("No observations for this view.")
+    show_vacancies(vacancies)
     st.subheader("Discovery and usage")
     for tab, (label, rows) in zip(st.tabs(list(tables)), tables.items(), strict=True):
         with tab:

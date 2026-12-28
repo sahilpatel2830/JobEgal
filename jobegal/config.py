@@ -43,5 +43,9 @@ class Settings(BaseSettings):
     tinyfetch_enabled: bool = False
     firecrawl_enabled: bool = False
     permitted_sites: list[str] = []
+    vacancy_paths: dict[str, list[str]] = {}
+    vacancy_browser: bool = False
+    vacancy_workday: bool = False
+    vacancy_workday_locations: dict[str, list[str]] = {}
     verified_aliases: dict[str, list[str]] = {}
     free_grants: dict[str, "FreeGrant"] = {}
