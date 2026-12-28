@@ -4,6 +4,20 @@ A personal workspace for finding software engineering and AI opportunities beyon
 Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
 Discovery records employers and evidence only. It never infers vacancies or hiring status.
 
+## Assess employers already discovered
+
+Phase 3 analyzes organizational evidence for research priority without inferring an active vacancy.
+After migrations, preview the selection or run with existing local evidence.
+
+```sh
+python -m jobegal.intelligence quick --dry-run
+python -m jobegal.intelligence quick --offline
+```
+
+Use the dashboard's **Employer intelligence** views to inspect reasons and sources.
+See the [intelligence guide](docs/intelligence.md) and [deferred end-to-end checks](docs/final-validation.md).
+Live validation is deferred until all seven phases are complete.
+
 ## Discover employers
 
 After installation and migration, preview the query plan with no writes or requests.
@@ -51,7 +65,7 @@ Use an existing writable parent directory and run migrations against the same pa
 Back up the file with services stopped before upgrades. Downgrading to base deletes the tables.
 
 Keys are optional. PAID_API_ENABLED defaults to false and BUDGET_USD to zero.
-Phase 2 blocks all paid requests even if these settings change. The CLI requires separate
+The gateway blocks all paid requests even if these settings change. The CLI requires separate
 operation switches and a current confirmed free allowance for provider requests.
 
 ## Verify

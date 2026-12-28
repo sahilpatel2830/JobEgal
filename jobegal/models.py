@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     CheckConstraint,
@@ -132,3 +132,52 @@ class DirectoryProfile(Record):
     observations: Mapped[str]
     company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"))
     __table_args__ = (UniqueConstraint("source_url", "normalized_name"),)
+
+
+class HiringSignal(Record):
+    __tablename__ = "hiring_signals"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    category: Mapped[str] = mapped_column(index=True)
+    title: Mapped[str]
+    fingerprint: Mapped[str]
+    summary: Mapped[str]
+    geography: Mapped[str | None]
+    technologies: Mapped[str]
+    __table_args__ = (UniqueConstraint("company_id", "category", "fingerprint"),)
+
+
+class IntelligenceScan(Record):
+    __tablename__ = "intelligence_scan_history"
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scan_history.id"), unique=True)
+    mode: Mapped[str]
+    progress: Mapped[int]
+    total: Mapped[int]
+    errors: Mapped[str]
+
+
+class SignalSource(Evidence):
+    __tablename__ = "signal_sources"
+    signal_id: Mapped[int] = mapped_column(ForeignKey("hiring_signals.id"), index=True)
+    intelligence_scan_id: Mapped[int] = mapped_column(
+        ForeignKey("intelligence_scan_history.id"), index=True
+    )
+    source_type: Mapped[str]
+    published: Mapped[date | None]
+    review_on: Mapped[date] = mapped_column(index=True)
+    confidence: Mapped[int]
+    reason: Mapped[str]
+    channel: Mapped[str]
+    __table_args__ = (
+        UniqueConstraint("signal_id", "source_url", "intelligence_scan_id"),
+        CheckConstraint("confidence between 0 and 100"),
+    )
+
+
+class CompanyIntelligence(Record):
+    __tablename__ = "company_intelligence"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), unique=True)
+    score: Mapped[int | None] = mapped_column(index=True)
+    priority: Mapped[str]
+    explanation: Mapped[str]
+    assessed_on: Mapped[date]
+    __table_args__ = (CheckConstraint("score between 0 and 100"),)
