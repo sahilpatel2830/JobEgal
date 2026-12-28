@@ -27,3 +27,22 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Phase 5: verify vacancy quality, duplicates, closures and stale evidence.
 - [ ] Phase 6: evaluate private CV matching separately from employer research priority.
 - [ ] Phase 7: exercise the manual end-to-end journey, failure recovery, exports, privacy controls and restore.
+
+## Phase 4 live checks after all seven phases
+
+- [ ] Reconfirm public terms, robots, permitted paths, DNS/TLS and proxy restrictions, privacy and zero billing before access. Skip uncertain costs. Test denials, cooldowns and size caps in controlled fixtures.
+- [ ] Check Phase 3 candidate provenance, official navigation, footer, sitemaps, country and division portals and employer-linked ATS tenants for IT and non-IT companies.
+- [ ] Compare permitted Greenhouse listings, details, departments and offices, Lever region and paging, Ashby listed visibility, SmartRecruiters counts and details against public boards.
+- [ ] Reconfirm Workday CXS permission, tenant, facet IDs, offsets, total and detail links before opt-in. Review each additional host in the [matrix](vacancies.md) for actual generic coverage.
+- [ ] Compare HTML, JSON-LD, embedded JSON, filters, PDF, cursor and load-more results with visible evidence. Validate optional Chromium isolation and unresolved scroll coverage.
+- [ ] Check free-only TinySearch, TinyFetch, Map and Scrape contracts, per-URL failures, scope, usage and remaining grants before and after minimal permitted calls.
+- [ ] Compare reported counts and unique IDs. Inspect source links, application destinations without submission, Indian geography, unknown fields, explicit closures and unverified statuses.
+- [ ] Check dashboard evidence, API ledger, cache expiry, cancellation, resume, fairness, idempotence, database backup and retention. Confirm outages and partial sources never imply closure.
+
+### Phase 4 hardening follow-up
+
+- [ ] On authorized infrastructure check two approved hostnames sharing an IP. Verify separate certificate checks, expected SNI and Host, and failure on hostname mismatch. Direct pinned reads ignore environment proxies. Keep them disabled wherever a proxy is mandatory.
+- [ ] Revoke a permitted path with a warm cache, then repeat with refreshed robots rules. Confirm denied pages produce no new observations. Check the 30-minute robots cache window against site requirements.
+- [ ] Review closed then relisted histories. Confirm original closure payloads survive, the newest listing is unverified and no activity is inferred.
+- [ ] Compare field provenance across listing, detail and sparse refreshes. Verify source URLs and extraction IDs against actual evidence.
+- [ ] Reconcile partial results for failed next pages, unsupported ATS markup, cursor gaps and count shortfalls. Check employer and tenant boundaries for application links without submitting applications.

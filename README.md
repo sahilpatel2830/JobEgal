@@ -2,7 +2,13 @@
 
 A personal workspace for finding software engineering and AI opportunities beyond job portals.
 Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
-Discovery records employers and evidence only. It never infers vacancies or hiring status.
+Employer discovery records employers and evidence only. Phase 4 separately extracts unverified listings.
+
+## Discover vacancies
+
+After migrations, preview the queue with `python -m jobegal.vacancies quick --dry-run`.
+See [vacancy discovery](docs/vacancies.md) for offline imports, permissions, limits and ATS support.
+Live tests remain deferred through Phase 7.
 
 ## Assess employers already discovered
 

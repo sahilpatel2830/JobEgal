@@ -52,6 +52,9 @@ class CompanySource(Evidence):
 
 
 class CareerPage(Evidence):
+    tenant: Mapped[str | None]
+    ownership: Mapped[str | None]
+    last_checked: Mapped[datetime | None]
     __tablename__ = "career_pages"
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
     url: Mapped[str]
@@ -63,6 +66,17 @@ class CareerPage(Evidence):
 
 
 class Job(Evidence):
+    identity: Mapped[str | None]
+    platform: Mapped[str | None] = mapped_column(index=True)
+    external_id: Mapped[str | None] = mapped_column(index=True)
+    requisition: Mapped[str | None]
+    normalized_title: Mapped[str | None] = mapped_column(index=True)
+    normalized_location: Mapped[str | None] = mapped_column(index=True)
+    application_url: Mapped[str | None]
+    posting_url: Mapped[str | None]
+    last_seen: Mapped[datetime | None]
+    status: Mapped[str] = mapped_column(server_default="unknown")
+    details: Mapped[str | None]
     __tablename__ = "jobs"
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
     career_page_id: Mapped[int | None]
@@ -71,6 +85,7 @@ class Job(Evidence):
     description: Mapped[str | None]
     url: Mapped[str]
     __table_args__ = (
+        Index("ux_job_identity", "company_id", "identity", unique=True),
         UniqueConstraint("company_id", "url"),
         ForeignKeyConstraint(
             ["company_id", "career_page_id"],
@@ -181,3 +196,49 @@ class CompanyIntelligence(Record):
     explanation: Mapped[str]
     assessed_on: Mapped[date]
     __table_args__ = (CheckConstraint("score between 0 and 100"),)
+
+
+class VacancyScan(Record):
+    __tablename__ = "vacancy_scans"
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scan_history.id"), unique=True)
+    mode: Mapped[str]
+    visited: Mapped[int]
+    extracted: Mapped[int]
+    skipped: Mapped[int]
+    complete: Mapped[bool]
+
+
+class Extraction(Record):
+    __tablename__ = "vacancy_extractions"
+    run_id: Mapped[int] = mapped_column(ForeignKey("vacancy_scans.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    portal_id: Mapped[int | None] = mapped_column(ForeignKey("career_pages.id"))
+    step: Mapped[int]
+    url: Mapped[str]
+    method: Mapped[str]
+    reported: Mapped[int | None]
+    extracted: Mapped[int]
+    skipped: Mapped[int]
+    issues: Mapped[str]
+    complete: Mapped[bool]
+    digest: Mapped[str | None]
+    __table_args__ = (UniqueConstraint("run_id", "step"),)
+
+
+class VacancyObservation(Record):
+    __tablename__ = "vacancy_observations"
+    extraction_id: Mapped[int] = mapped_column(ForeignKey("vacancy_extractions.id"))
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    evidence: Mapped[str]
+    __table_args__ = (UniqueConstraint("extraction_id", "job_id"),)
+
+
+class PublicRequest(Record):
+    __tablename__ = "public_requests"
+    run_id: Mapped[int] = mapped_column(ForeignKey("vacancy_scans.id"), index=True)
+    host: Mapped[str] = mapped_column(index=True)
+    cache_key: Mapped[str] = mapped_column(index=True)
+    outcome: Mapped[str]
+    media: Mapped[str | None]
+    content: Mapped[bytes | None]
+    retry_after: Mapped[datetime | None]
