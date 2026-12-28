@@ -56,3 +56,10 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Confirm provider permissions, current verified free grants and zero billing before each minimal test. Validate quota exhaustion, cooldowns, request counts, cancellation and resume. Simulate outages and 429s without inducing them.
 - [ ] Review scoring reasons, due selection, separate requisitions, similar names, location sets, boilerplate, cross-source duplicates and bridge cases against hand-reviewed evidence. Check canonical precedence and dashboard confirm, reject and reset actions.
 - [ ] Reconcile canonical IDs with original sources, observations and alternate links. Check uncertain jobs and missing values in version 1 output. Verify no scheduled tasks or CV processing.
+
+### Phase 5 hardening follow-up after live approval
+
+- [ ] Inspect clusters containing official active, expired, closed and reopened members. Check member evidence, field origins, uncertainty, missing bounds and withheld application links against each original.
+- [ ] Compare indexed results to exhaustive matching on a small reviewed sample with partial identifiers, cross-source title changes and varied departments. Measure dense missing-ID blocks separately from the synthetic benchmark.
+- [ ] Validate shared application URLs, generic redirects, tenant rejection, soft 404s, transient failures and independent listings. Replay observations in reverse chronological order and check freshness cutoffs without submitting forms.
+- [ ] Verify scoped reruns and review decisions leave unrelated memberships unchanged. Check the version 1 interface against dashboard decisions and source history.

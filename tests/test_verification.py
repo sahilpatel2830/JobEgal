@@ -616,3 +616,194 @@ def test_no_due_from_replayed_extraction(cfg, db, instant):
     )
     check(cfg, db, mode="quick")
     assert check(cfg, db, mode="quick", dry_run=True)["ids"] == []
+
+
+def member_doc(n, content=LIST, age=1):
+    return doc(content, age).model_copy(update={"job_id": n, "url": ROOT + f"jobs/{n}"})
+
+
+@pytest.mark.parametrize(
+    "other", ["explicitly closed", "expired", "reopened candidate"]
+)
+def test_cluster_conflict(cfg, db, other):
+    a = db.get(Job, 1)
+    a.requisition = "first"
+    b = add(db, 2)
+    if other == "expired":
+        b.details = json.dumps(dict(closing=str(now().date() - timedelta(days=3))))
+        db.commit()
+        check(cfg, db, job=2)
+    else:
+        check(cfg, db, member_doc(2, "X123 job closed", 4))
+        if other == "reopened candidate":
+            check(cfg, db, member_doc(2))
+    check(cfg, db, doc(FORM))
+    check(cfg, db, mode="deduplicate")
+    (row,) = canonical_vacancies(db)
+    assert row["id"] == 1 and row["status"] == "conflicting evidence"
+    assert row["application_url"] is None and row["confidence"] is None
+    assert row["verification"]["decision"] == row["status"]
+    assert row["verification"]["member_states"][2] == other
+    assert all(s["verification_id"] and s["verification"] for s in row["sources"])
+
+
+def test_member_closure_beats_unverified(cfg, db):
+    db.get(Job, 1).requisition = "first"
+    add(db, 2)
+    check(cfg, db, member_doc(2, "X123 job closed"))
+    check(cfg, db, mode="deduplicate")
+    (row,) = canonical_vacancies(db)
+    assert row["status"] == "explicitly closed" and row["id"] == 1
+    assert row["verification"]["decision"] == row["status"]
+
+
+def test_canonical_fill(cfg, db):
+    a = db.get(Job, 1)
+    a.requisition = "first"
+    a.description = None
+    a.location = "Unknown"
+    a.details = json.dumps(dict(required="Python", minimum=0))
+    add(
+        db,
+        2,
+        application_url=ROOT + "jobs/2/apply",
+        details=json.dumps(
+            dict(
+                required="Go",
+                preferred="FastAPI",
+                maximum=5,
+                arrangement="Hybrid",
+                field_sources={"preferred": {"extraction": 77}},
+            )
+        ),
+    )
+    check(cfg, db, mode="deduplicate")
+    (row,) = canonical_vacancies(db)
+    assert (row["description"], row["location"], row["required"], row["preferred"]) == (
+        DESC,
+        "Ahmedabad",
+        "Python",
+        "FastAPI",
+    )
+    assert (row["minimum"], row["maximum"], row["arrangement"]) == (0, 5, "Hybrid")
+    assert row["application_url"] == ROOT + "jobs/2/apply"
+    assert row["field_provenance"]["preferred"]["job_id"] == 2
+    assert row["sources"][1]["provenance"]["preferred"]["extraction"] == 77
+    assert "closing" in row["missing"] and a.description is None
+
+
+def test_untrusted_supplement(cfg, db):
+    a = db.get(Job, 1)
+    a.description = None
+    add(
+        db,
+        2,
+        source_url="https://secondary.org/jobs/2",
+        details=json.dumps(dict(required="Java")),
+    )
+    check(cfg, db, mode="deduplicate")
+    review(db, 1, "confirm", cfg.verification)
+    db.commit()
+    (row,) = canonical_vacancies(db)
+    assert row["required"] is None and "description" in row["missing"]
+
+
+@pytest.mark.parametrize(
+    "body,extra",
+    [
+        ("Welcome", {"final_url": ROOT + "careers"}),
+        (FORM, {"final_url": "https://wrong.org/apply"}),
+        ("Job not found", {}),
+        ("", {"status": 429}),
+    ],
+)
+@pytest.mark.parametrize("independent", [True, False])
+def test_application_supersession(cfg, db, body, extra, independent):
+    apply = URL + "/apply"
+    db.get(Job, 1).application_url = apply
+    db.commit()
+    form = doc(FORM, 4).model_copy(update={"url": apply})
+    check(cfg, db, form, *([doc(LIST, 3)] if independent else []))
+    assert last(db).state == "verified application available"
+    failure = doc(body, 2, **extra).model_copy(update={"url": apply})
+    check(cfg, db, failure)
+    check(cfg, db, form)
+    (row,) = canonical_vacancies(db)
+    assert row["status"] in (
+        {"verified listed"}
+        if independent
+        else {"unverified", "potentially stale", "temporarily inaccessible"}
+    )
+    assert not row["application_url"]
+    assert json.loads(last(db).evidence)["points"]["application"] == 0
+    check(cfg, db, doc(FORM, 1).model_copy(update={"url": apply}))
+    check(cfg, db, failure)
+    assert last(db).state == "verified application available"
+
+
+def test_index_matches_exhaustive(cfg, db):
+    from itertools import combinations
+
+    from jobegal.verification.duplicates import CandidateIndex
+
+    for n in range(2, 20):
+        add(
+            db,
+            n,
+            external_id=None if n % 3 else "ABC",
+            requisition=None if n % 4 else str(n % 8),
+            title=TITLE if n % 2 else "Backend Developer",
+            description=DESC if n % 5 else None,
+            details=json.dumps(dict(employment="permanent", department="Engineering"))
+            if n % 3
+            else None,
+        )
+    ids = list(range(1, 20))
+    index = CandidateIndex(db, ids, cfg.verification)
+    candidates = {(other.id, i) for i in ids for other in index.insert(index.jobs[i])}
+    expected = {
+        (a, b)
+        for a, b in combinations(ids, 2)
+        if compare(db, index.jobs[a], index.jobs[b], cfg.verification)[0]
+        in {"possible", "probable", "confirmed"}
+    }
+    assert expected and expected <= candidates and len(candidates) < 171
+
+
+def test_scoped_rebuild_preserves_other_membership(cfg, db):
+    add(db, 2)
+    add(
+        db,
+        3,
+        company_id=2,
+        source_url="https://labs.example.com/3",
+        posting_url="https://labs.example.com/3",
+    )
+    add(
+        db,
+        4,
+        company_id=2,
+        source_url="https://labs.example.com/4",
+        posting_url="https://labs.example.com/4",
+    )
+    check(cfg, db, mode="deduplicate")
+    other = db.scalar(select(Membership).filter_by(job_id=3))
+    other.reason = "unchanged"
+    db.commit()
+    check(cfg, db, mode="deduplicate", company=1)
+    assert other.reason == "unchanged"
+
+
+def test_shared_application_rejection_in_cluster(cfg, db):
+    apply = URL + "/apply"
+    db.get(Job, 1).application_url = apply
+    add(db, 2, application_url=apply)
+    check(cfg, db, doc(FORM, 4).model_copy(update={"url": apply}), doc(LIST, 3))
+    check(
+        cfg, db, doc("Job not found", 2).model_copy(update={"url": apply, "job_id": 2})
+    )
+    check(cfg, db, mode="deduplicate")
+    (row,) = canonical_vacancies(db)
+    assert row["status"] == "verified listed" and not row["application_url"]
+    assert row["sources"][0]["status"] == "verified application available"
+    assert row["confidence"] is None

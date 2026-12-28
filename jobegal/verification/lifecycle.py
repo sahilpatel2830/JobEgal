@@ -31,6 +31,16 @@ def due(db, j):
     )
 
 
+def invalidations(events):
+    """Latest negative observation per target, independent of arrival order."""
+    invalid = {}
+    for e in events:
+        if e["kind"] in {"inaccessible", "soft 404", "generic", "rejected link"}:
+            at = datetime.fromisoformat(e["at"])
+            invalid[e["url"]] = max(at, invalid.get(e["url"], datetime.min))
+    return invalid
+
+
 def evaluate(db, j, facts, policy, scan_id):
     clock = now()
     prev = latest(db, j)
@@ -65,11 +75,28 @@ def evaluate(db, j, facts, policy, scan_id):
     def last(*kinds):
         return max(times(*kinds), default=datetime.min)
 
-    listing = last("listed", "application")
+    # A form is only indirect listing evidence. A later failed check of
+    # that URL invalidates it without erasing independent board evidence.
+    invalid = invalidations(timeline)
+
+    def supported(kind):
+        return max(
+            (
+                datetime.fromisoformat(e["at"])
+                for e in timeline
+                if e["kind"] == kind
+                and datetime.fromisoformat(e["at"])
+                > invalid.get(e["url"], datetime.min)
+            ),
+            default=datetime.min,
+        )
+
+    available = supported("application")
+    listing = max(supported("listed"), available)
+    observed = last("listed", "application")
     closed = last("closed")
-    available = last("application")
     problem = last("inaccessible", "soft 404", "generic", "rejected link")
-    absent = {t.date() for t in times("absent") if t > listing}
+    absent = {t.date() for t in times("absent") if t > observed}
     fresh = listing >= clock - timedelta(days=policy.fresh_days)
     d = json.loads(j.details or "{}")
     closing = date.fromisoformat(d["closing"]) if d.get("closing") else None
@@ -83,12 +110,12 @@ def evaluate(db, j, facts, policy, scan_id):
             or (p and p.verification_status == "rejected")
             else "unverified"
         )
-    elif closed > datetime.min and closed == listing:
+    elif closed > datetime.min and closed == observed:
         state = "conflicting evidence"
-    elif closed > listing:
+    elif closed > observed:
         state = "explicitly closed"
     elif expired:
-        state = "conflicting evidence" if listing.date() > closing else "expired"
+        state = "conflicting evidence" if observed.date() > closing else "expired"
     elif (
         positive
         and (prior in CLOSED or (closed > previous_listing))
@@ -105,15 +132,15 @@ def evaluate(db, j, facts, policy, scan_id):
         state = (
             "inferred closed" if len(absent) >= policy.absences else "potentially stale"
         )
-    elif problem > listing and problem == last("inaccessible"):
+    elif not fresh and problem > listing and problem == last("inaccessible"):
         state = "temporarily inaccessible"
-    elif problem > listing and problem == last("soft 404"):
+    elif not fresh and problem > listing and problem == last("soft 404"):
         state = "potentially stale"
     elif fresh:
         state = (
             "verified application available"
             if available >= clock - timedelta(days=policy.fresh_days)
-            and available > max(problem, closed)
+            and available > closed
             and (
                 prior != "reopened candidate"
                 or available
@@ -157,6 +184,8 @@ def evaluate(db, j, facts, policy, scan_id):
         if retry:
             next_due = max(next_due, retry)
     if state in ACTIVE:
+        if state == "verified application available":
+            next_due = min(next_due, available + timedelta(days=policy.fresh_days))
         next_due = min(next_due, listing + timedelta(days=policy.fresh_days))
         if closing:
             next_due = min(
@@ -202,6 +231,8 @@ def evaluate(db, j, facts, policy, scan_id):
         points=points,
         weights=policy.weights,
         events=facts,
+        invalidated={u: t.isoformat() for u, t in invalid.items()},
+        fresh_days=policy.fresh_days,
         timeline=timeline,
         absence_days=len(absent),
         decision=state,
@@ -214,7 +245,7 @@ def evaluate(db, j, facts, policy, scan_id):
             state=state,
             score=sum(points.values()),
             evidence=json.dumps(evidence),
-            listed_at=listing if positive and official else None,
+            listed_at=observed if observed > datetime.min and official else None,
             due=next_due,
         )
     )

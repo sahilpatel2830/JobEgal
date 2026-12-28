@@ -20,8 +20,7 @@ from jobegal.models import (
 )
 
 from .duplicates import review
-from .identity import authorized, clean
-from .lifecycle import latest
+from .reconcile import reconcile
 
 
 def canonical_vacancies(db):
@@ -32,8 +31,6 @@ def canonical_vacancies(db):
         groups.setdefault(members.get(j.id, j.id), []).append(j)
     for key, group in groups.items():
         j = db.get(Job, key)
-        d = json.loads(j.details or "{}")
-        last = latest(db, j)
         ids = [x.id for x in group]
         links = [
             dict(
@@ -47,16 +44,6 @@ def canonical_vacancies(db):
                 select(Pair).where(Pair.left_id.in_(ids) | Pair.right_id.in_(ids))
             )
         ]
-        evidence = [
-            dict(
-                job_id=x.id,
-                source=x.source_url,
-                posting=x.posting_url,
-                application=x.application_url,
-                provenance=json.loads(x.details or "{}").get("field_sources", {}),
-            )
-            for x in group
-        ]
         observations = [
             dict(job_id=o.job_id, observation=o.id, extraction=e.id, url=e.url)
             for o, e in db.execute(
@@ -65,25 +52,6 @@ def canonical_vacancies(db):
                 .where(VacancyObservation.job_id.in_(ids))
             )
         ]
-        values = dict(
-            description=j.description,
-            location=j.normalized_location or j.location,
-            application_url=clean(j.application_url)
-            if authorized(db, j, j.application_url)
-            else None,
-            **{
-                k: d.get(k)
-                for k in (
-                    "required",
-                    "preferred",
-                    "minimum",
-                    "maximum",
-                    "arrangement",
-                    "published",
-                    "closing",
-                )
-            },
-        )
         yield dict(
             version=1,
             id=key,
@@ -92,19 +60,9 @@ def canonical_vacancies(db):
             employer=db.get(Company, j.company_id).name,
             title=j.title,
             normalized_title=j.normalized_title,
-            **values,
-            status=j.verification_status,
-            confidence=last.score if last else None,
-            first_seen=j.created_at,
-            last_seen=j.last_seen,
-            last_verified=j.verified_at,
-            last_listed=last.listed_at if last else None,
-            due=last.due if last else None,
-            verification=json.loads(last.evidence) if last else None,
-            sources=evidence,
+            **reconcile(db, j, group),
             observations=observations,
             duplicates=links,
-            missing=[k for k, v in values.items() if v in (None, "", "Unknown")],
         )
 
 

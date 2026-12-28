@@ -17,7 +17,7 @@ Deep includes public posting and application reads only when explicitly enabled.
 Maximum adds optional provider hints for inconclusive posting HTML and pair comparison.
 Deduplicate only compares stored records. Select --company, --job, --location, --ats,
 --status or --due-only. A targeted deduplication also loads same-company peers up to
-the cap. Comparisons are limited to selected jobs and scale quadratically within employers.
+the cap. Comparisons use the selected jobs and indexed candidate blocks. Dense ambiguous blocks can still be quadratic.
 Use --max-jobs (100), --max-duration (120 seconds), --max-http-requests (0) and
 --max-api-calls (0). A time limit or Ctrl+C preserves committed progress.
 Resume uses the original selection, evidence and request caps with a new duration.
@@ -102,3 +102,63 @@ description, skills, experience bounds, geography, arrangement, approved applica
 status, confidence, timestamps, field provenance, source observations, pair decisions,
 and missing-field names. Uncertain records are retained. Datetimes use naive UTC.
 The interface performs no matching or candidate ranking.
+
+### Version 1 canonical evidence contract
+
+Call `canonical_vacancies(session)` with a migrated SQLAlchemy session. It yields one
+dictionary per complete-link cluster or singleton. This read does not change any member.
+
+| Key | Meaning |
+| --- | --- |
+| id, member_ids, company_id, employer | Selected original ID, all source job IDs and employer identity |
+| title, normalized_title | Selected member title fields |
+| description, required, preferred | Text or null. Skills retain extracted wording |
+| minimum, maximum | Experience bounds in years. Zero is meaningful. Unknown bounds remain null |
+| location, arrangement | Normalized location with original fallback, and work arrangement |
+| application_url | Authorized HTTPS destination or null. A URL alone conveys no acceptance guarantee |
+| status, confidence, verification | Reconciled decision, supporting member score or null, and decision evidence with member_states |
+| first_seen, last_seen, last_verified, last_listed, due | Earliest discovery, latest observations/checks and earliest recommended member review in naive UTC |
+| published, closing | Explicit ISO dates when available |
+| field_provenance | Per-field member ID, source and available extraction metadata |
+| sources, observations, duplicates | Original member references, raw and effective statuses, latest evidence with timeline, extraction references and review relationships |
+| missing | Unavailable or withheld data keys including the application URL when unsafe |
+
+Preserve populated canonical fields. Fill gaps from authorized members using field rank,
+listing recency and stable ID. Prefer an evidenced application over an untested link.
+Raw member URLs in sources are audit data only. Use application_url for navigation.
+Missing fields, contradictory experience bounds and untrusted supplements must never
+be inferred. Inspect the recorded verification ID for the supporting historical row.
+
+Active and closed or expired member states together trigger conflicting evidence.
+Reopening alongside a closed or active member also requires review. A lone authoritative
+closure takes precedence over unverified members. Withhold actionable links for closure,
+conflict or pending reopening. Keep confidence null when the projected decision differs
+from the supporting score. Negative observations invalidate earlier or simultaneous form
+proof for that URL across official members. Independent listing evidence survives.
+Timestamps determine precedence, irrespective of import order. A later fresh valid
+form can restore availability. A failed check alone never establishes closure.
+
+### Candidate index and offline benchmark
+
+The in-memory inverted index partitions by employer, platform and tenant. Incompatible
+known scoped IDs and requisitions are excluded. Missing identifiers permit comparison.
+Exact IDs, normalized URLs, titles with three compatible attributes, and rare-first
+description token prefixes cover the evidence paths in compare(). Prefix length follows
+the minimum Jaccard threshold. Different titles and cross-source records can still match.
+Existing edges touching the selection are reevaluated even if new evidence removes
+them from a block. Only reachable components are rebuilt. Deduplication checkpoints
+every 100 records and at completion. Resume reconstructs the index in selection order.
+
+Run `python -m benchmarks.verification` from the repository root. The script uses fresh
+temporary SQLite databases, ten synthetic employers, repeated titles, shared description
+templates, scoped external IDs, ten percent missing requisitions and one seeded duplicate
+per ten rows. Wall time includes planning, blocking, scoring, database writes and cluster
+reconciliation. Fixture creation and validation are excluded. The candidate count covers
+the first comparison pass, excluding edge revalidation. This is an identifier-rich
+workload. Dense missing-ID blocks may require many more comparisons.
+
+| Rows | Candidate pairs | Confirmed clusters | Cloud elapsed seconds, one run |
+| ---: | ---: | ---: | ---: |
+| 100 | 10 | 10 | 0.229 |
+| 1,000 | 100 | 100 | 0.995 |
+| 5,000 | 500 | 500 | 5.121 |

@@ -2,8 +2,10 @@
 
 import json
 import re
+from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import combinations
+from math import floor
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
@@ -130,6 +132,72 @@ def compare(db, a, b, policy):
     ), reasons
 
 
+class CandidateIndex:
+    """Lossless blocking for compare(), in the scan's checkpoint order."""
+
+    def __init__(self, db, ids, policy):
+        self.jobs = {j.id: j for j in db.scalars(select(Job).where(Job.id.in_(ids)))}
+        self.freq = Counter(token for j in self.jobs.values() for token in tokens(j))
+        self.blocks = defaultdict(
+            lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+        )
+        self.policy = policy
+        self.db = db
+
+    def keys(self, j, namespace):
+        if j.external_id:
+            yield ("id", namespace, j.external_id)
+        if j.requisition:
+            yield ("req", j.requisition)
+        for name in ("posting_url", "application_url"):
+            url = clean(getattr(j, name))
+            if url:
+                yield (name, url)
+        title = norm(j.title)
+        attrs = [
+            (k, tuple(v) if isinstance(v, list) else v)
+            for k, v in fields(j).items()
+            if v
+        ]
+        # Three matching attributes can trigger review even without any text.
+        for triple in combinations(attrs, 3):
+            yield ("fields", title, triple)
+        words = tokens(j)
+        if len(words) >= 6:
+            # Jaccard >= t implies >= t*|words| common tokens. The first common
+            # token in a global order must occur in both these prefixes.
+            ordered = sorted(words, key=lambda w: (self.freq[w], w))
+            for token in ordered[
+                : len(words) - floor(self.policy.possible * len(words)) + 1
+            ]:
+                yield ("text", token)
+
+    def insert(self, j, lookup=True):
+        candidates = set()
+        board = (
+            scope(self.db, j)[2] if j.career_page_id else clean(j.posting_url or j.url)
+        )
+        namespace = (j.platform, tenant(board or ""))
+        scoped = not j.platform or namespace[1]
+        for key in self.keys(j, namespace):
+            block = self.blocks[j.company_id, key]
+            if lookup:
+                for other_scope, by_id in block.items():
+                    if scoped and other_scope == namespace and j.external_id:
+                        compatible = (by_id.get(j.external_id, {}), by_id.get(None, {}))
+                    else:
+                        compatible = by_id.values()
+                    for by_req in compatible:
+                        if j.requisition:
+                            candidates.update(by_req.get(j.requisition, ()))
+                            candidates.update(by_req.get(None, ()))
+                        else:
+                            for bucket in by_req.values():
+                                candidates.update(bucket)
+            block[namespace][j.external_id or None][j.requisition or None].append(j.id)
+        return [self.jobs[i] for i in sorted(candidates)]
+
+
 def record_pairs(db, j, others, policy):
     for other in others:
         a, b = sorted((j, other), key=lambda x: x.id)
@@ -144,26 +212,40 @@ def record_pairs(db, j, others, policy):
         pair.reasons = json.dumps(reasons)
 
 
-def rebuild(db, policy):
-    # Existing pairs may have acquired new contradictory IDs since review.
-    for pair in db.scalars(select(Pair)):
-        pair.level, why = compare(
-            db, db.get(Job, pair.left_id), db.get(Job, pair.right_id), policy
+def rebuild(db, policy, touched):
+    # Traverse indexed incident pairs, including former edges that may split.
+    frontier = set(touched)
+    visited = set()
+    edges = {}
+    while frontier:
+        visited.update(frontier)
+        pairs = db.scalars(
+            select(Pair).where(Pair.left_id.in_(frontier) | Pair.right_id.in_(frontier))
         )
-        pair.reasons = json.dumps(why)
-    edges = {
-        (p.left_id, p.right_id): p
-        for p in db.scalars(select(Pair).order_by(Pair.left_id, Pair.right_id))
-        if p.level not in {"distinct", "insufficient"}
-        and (p.review == "confirm" or (not p.review and p.level == "confirmed"))
-    }
+        frontier = set()
+        for pair in pairs:
+            a, b = pair.left_id, pair.right_id
+            pair.level, why = compare(db, db.get(Job, a), db.get(Job, b), policy)
+            pair.reasons = json.dumps(why)
+            if pair.level not in {"distinct", "insufficient"} and (
+                pair.review == "confirm"
+                or (not pair.review and pair.level == "confirmed")
+            ):
+                edges[a, b] = pair
+            frontier.update((a, b))
+        frontier -= visited
+    edges = dict(sorted(edges.items()))
     groups = {}
     for a, b in edges:
-        group = groups.get(a, {a}) | groups.get(b, {b})
-        if all(k in edges for k in combinations(sorted(group), 2)):
+        left, right = groups.get(a, {a}), groups.get(b, {b})
+        if left is right:
+            continue
+        # Each existing group is already a clique. Only check cross edges.
+        if all((min(i, j), max(i, j)) in edges for i in left for j in right):
+            group = left | right
             for i in group:
                 groups[i] = group
-    db.execute(delete(Membership))
+    db.execute(delete(Membership).where(Membership.job_id.in_(visited)))
 
     def preference(j):
         src = authority(db, j, policy)
@@ -208,4 +290,4 @@ def review(db, pair_id, action, policy):
         raise ValueError("incompatible vacancies")
     pair.review = None if action == "reset" else action
     pair.reasons = json.dumps(reasons)
-    rebuild(db, policy)
+    rebuild(db, policy, [pair.left_id, pair.right_id])
