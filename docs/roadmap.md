@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 1 through 4 are merged. Phase 5 is under offline review. Phase 6 requires explicit approval. Maintain [the final validation checklist](final-validation.md) through Phase 7.
+Phases 1 through 5 are merged. Phase 6 is under offline review. Phase 7 requires explicit approval. Maintain [the final validation checklist](final-validation.md) through Phase 7.
 
 1. **Foundation** — Local settings, migrations, logging, contracts, health and dashboard.
 2. **Discovery controls and employer search** — Manual runs, permission checks, checkpoints and free quota reservations are included. Discover unknown employers across IT, manufacturing, pharmaceuticals, banking, other enterprises, GCCs, startups and multinationals. Test replay and zero-budget rejection.

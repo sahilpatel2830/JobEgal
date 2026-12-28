@@ -1,0 +1,15 @@
+{
+  "languages": ["Python|Python3","Java","JavaScript|JS","TypeScript|TS","Go|Golang","C++","C#","Ruby","PHP","Rust","SQL","Scala"],
+  "backend": ["Django","FastAPI|Fast API","Flask","Spring Boot","Node.js|NodeJS","REST|RESTful","GraphQL"],
+  "frontend": ["React|ReactJS","Angular","Vue.js","CSS","HTML"],
+  "databases": ["PostgreSQL|Postgres","MongoDB","MySQL","Redis","SQLite","Oracle","Pinecone","Qdrant","Milvus","Weaviate","pgvector","ChromaDB","Vector database|Vector databases|Vector DB"],
+  "cloud": ["AWS|Amazon Web Services","Azure|Microsoft Azure","GCP|Google Cloud Platform|Google Cloud"],
+  "devops": ["Kubernetes|K8s","Docker","Terraform","Linux","Git","CI/CD","Jenkins"],
+  "generative AI": ["LangChain","LangGraph","RAG|Retrieval-Augmented Generation|Retrieval Augmented Generation","LLM|LLMs|Large Language Model|Large Language Models","GenAI|Generative AI","OpenAI","LlamaIndex","Prompt Engineering"],
+  "machine learning": ["Machine Learning|ML","PyTorch","TensorFlow","scikit-learn","NLP","Deep Learning","Pandas","NumPy"],
+  "data engineering": ["Spark|PySpark","Airflow","ETL","Snowflake","dbt"],
+  "security": ["OAuth|OAuth2","JWT","OWASP","SAML"],
+  "testing": ["Pytest","Selenium","Playwright","JUnit"],
+  "distributed systems": ["Kafka","RabbitMQ","Microservices","Celery","gRPC"],
+  "industry": ["SAP","ERP","HL7","FHIR","FinTech","GxP"]
+}

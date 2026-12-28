@@ -1,6 +1,6 @@
 # Architecture
 
-JobEgal is a personal Python package with six local entry points including manual discovery, intelligence, vacancy and verification CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
+JobEgal is a personal Python package with seven local entry points including manual discovery, intelligence, vacancy, verification and matching CLIs. FastAPI serves asynchronous GET /health for process liveness. Streamlit reads aggregate counts directly through SQLAlchemy. It needs no API connection. Both use Pydantic Settings. Application events use JSON with UTC time, logger, severity and event name. Server access logs retain their native format.
 
 ## Persistence
 
@@ -84,3 +84,23 @@ evidence timeline, scoring, last confirmed listing and next manual review date.
 The scan and job combination is unique. Each ordered pair is unique. The membership
 table maps each consolidated job to one original canonical job. It can be rebuilt
 without deleting a vacancy. See [verification](verification.md).
+
+## Candidate matching
+
+Merge 311db1a contains Phase 5 hardening 2501dba. The Phase 6 reader selects canonical
+IDs and passes batches of up to 100 to canonical_vacancies. It requests complete member
+groups so reconciliation, conflicting statuses and link restrictions remain authoritative.
+The projection additionally carries industry, responsibilities, qualifications, salary,
+currency, seniority, department and employment fields. No new discovery is triggered.
+
+Revision 0007 adds candidate_profiles, cv_versions, job_requirements and match_history.
+Version rows store normalized profile JSON with skill references and an immutable preference
+snapshot. A document digest detects duplicates. The prior job_matches table still holds the
+score and rationale. Its cv_hash slot now stores a composite digest of version ID and
+requirement fingerprint for new records, permitting historical scores to coexist. Indexed
+match_history connects the match, requirement, version and scan with coverage and a scoring
+configuration fingerprint. Original documents are never copied into the database.
+Match checkpoints reuse scan_history and the database lock. Deletion removes all versions
+and their associated matches and redacts affected checkpoints. Vacancy data remains intact.
+
+See [the matching guide](matching.md) for the version 1 API, scoring and privacy boundaries.

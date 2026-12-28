@@ -4,6 +4,11 @@ A personal workspace for finding software engineering and AI opportunities beyon
 Phase 2 adds manual employer discovery to the API and dashboard foundation. No scan runs on startup.
 Employer discovery records employers and evidence only. Phase 4 separately extracts unverified listings.
 
+## Match private CV versions
+
+Phase 6 uses canonical vacancies from the same database. See [offline matching](docs/matching.md) for supported files, private storage, scoring, examples and deletion. No external AI account or model download is required. Use only synthetic profiles in the shared development environment.
+
+
 ## Review vacancies
 
 Run migrations through 0006. Preview the selection with
