@@ -1,6 +1,7 @@
 """Public run preferences. Permissions, secrets and account grants stay in Settings."""
 
 import os
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, model_validator
@@ -52,6 +53,7 @@ class Profile(Strict):
     minimum: int = Field(0, ge=0, le=100)
     api: NonNegativeInt = 0
     http: NonNegativeInt = 0
+    duration_policy: Literal["session"] = "session"
     seconds: PositiveInt = 600
     concurrency: Literal[1] = 1
     fresh_days: int = Field(7, ge=1, le=365)
@@ -97,7 +99,10 @@ class Profile(Strict):
             self.exclude,
         ):
             if len(items) > 50 or any(
-                not x or len(x) > 100 or not x.isprintable() or "://" in x
+                not re.search(r"\w", x)
+                or len(x) > 100
+                or not x.isprintable()
+                or "://" in x
                 for x in items
             ):
                 raise ValueError

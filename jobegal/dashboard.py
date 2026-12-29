@@ -14,7 +14,7 @@ from jobegal.discovery.strategies import QUERIES
 from jobegal.intelligence.report import report as research
 from jobegal.matching.dashboard import results
 from jobegal.matching.dashboard import show as profiles
-from jobegal.matching.report import gaps, recommend
+from jobegal.matching.report import gaps
 from jobegal.models import (
     ApiUsage,
     CareerPage,
@@ -45,6 +45,7 @@ from jobegal.workflow.reports import (
     STATES,
     employers,
     encode,
+    rankings,
     readiness,
     registry,
     report,
@@ -142,10 +143,32 @@ def runs(db, cfg, rows, busy):
     )
     st.dataframe(data["stages"], hide_index=True)
     st.json(data["profile"], expanded=False)
+    if data["status"] == "partial" and data["resumable"]:
+        stage = st.selectbox("Unfinished stage", list(data["blocked"]))
+        resource = data["blocked"][stage]
+        extra = st.number_input(f"Additional {resource} requests", min_value=0, value=0)
+        st.caption(
+            "Raises the cumulative run cap and the selected stage cap. Account limits remain unchanged."
+        )
+        if st.button(
+            "Authorize additional requests and continue", disabled=not extra or busy
+        ):
+            launch(cfg, key=key, extension=(stage, resource, extra))
+            st.rerun()
+    elif data["status"] == "partial":
+        st.caption("Partial coverage. No unfinished request cursor.")
     for col, action in zip(st.columns(3), ("pause", "cancel", "resume"), strict=True):
         enabled = {
             "pause": ["running"],
-            "cancel": ["running", "pausing", "paused", "interrupted", "pending"],
+            "cancel": [
+                "running",
+                "pausing",
+                "paused",
+                "interrupted",
+                "pending",
+                "failed",
+            ]
+            + (["partial"] if data["resumable"] else []),
             "resume": ["failed", "interrupted", "paused", "pending"],
         }[action]
         if col.button(
@@ -291,14 +314,24 @@ def draw(engine, cfg, db):
 
     items = list(canonical_vacancies(db)) if visible(0) or visible(3) else []
     ranked = []
-    if versions and any(visible(i) for i in (0, 4, 6)):
+    keys = [r.run_key for r in runs_list if r.status != "redacted"]
+    selected = st.sidebar.selectbox(
+        "Recommendations and gap reports",
+        [None, *keys],
+        index=1 if keys else 0,
+        format_func=lambda k: k or "Database · current profile",
+    )
+    view = p
+    if versions and not selected:
         chosen = st.sidebar.multiselect(
             "Rank using versions",
             versions,
             default=[v for v in p.versions if v in versions],
         )
         threshold = st.sidebar.slider("Recommendation threshold", 0, 100, p.minimum)
-        ranked = recommend(db, chosen, threshold)
+        view = p.model_copy(update={"versions": chosen, "minimum": threshold})
+    if versions and any(visible(i) for i in (0, 4, 6)):
+        ranked = rankings(db, view, selected)
     with tabs[0]:
         if visible(0):
             states = Counter(r["status"] for r in items)
@@ -417,7 +450,13 @@ def draw(engine, cfg, db):
             st.dataframe(report(db, "usage", p), hide_index=True)
             kind = st.selectbox("Local report", KINDS)
             if versions or kind not in ("recommendations", "gaps"):
-                data = report(db, kind, p)
+                key = (
+                    selected
+                    if kind in ("recommendations", "gaps", "coverage")
+                    else None
+                )
+                st.caption(f"Run {key}" if key else "Database report")
+                data = report(db, kind, view, key)
                 for fmt in ("csv", "json"):
                     st.download_button(
                         f"Download {fmt.upper()}", encode(data, fmt), f"{kind}.{fmt}"

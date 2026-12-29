@@ -399,3 +399,312 @@ def test_exports(cfg, db):
         for fmt in ("csv", "json"):
             text = encode(report(db, kind, Profile()), fmt)
             assert "private-token" not in text and "projects" not in text
+
+
+def test_cumulative_stage_extension(cfg, db, monkeypatch):
+    from jobegal.workflow.context import allowance
+    from jobegal.workflow.profile import Limits
+
+    cfg.tinysearch_enabled = True
+    utc = datetime.now(UTC)
+    cfg.free_grants = {
+        "tinyfish": FreeGrant(
+            account="local",
+            confirmed_at=utc,
+            expires_at=utc + timedelta(hours=1),
+            hard_free_cap=True,
+            available=20,
+            max_credits={"search": 1},
+            price_usd=0,
+        )
+    }
+    requests = []
+
+    async def send(self, request, **kw):
+        requests.append((str(request.url), request.content))
+        return httpx.Response(200, request=request, json={"results": []})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    p = Profile(
+        offline=False, providers=["tinysearch"], api=4, limits={"discovery": {"api": 1}}
+    )
+    result = flow.execute(cfg, "quick", p)
+    assert result["blocked"] == {"discovery": "api"} and result["resumable"]
+    assert result["usage"]["api"] == 1
+    key = result["run_id"]
+    assert flow.execute(cfg, key=key) == result
+    with pytest.raises(ValueError):
+        flow.execute(cfg, key=key, extension=("discovery", "api", -1))
+    resumed = flow.execute(cfg, key=key, extension=("discovery", "api", 1))
+    assert resumed["usage"]["api"] == 2 and len(set(requests)) == 2
+    assert resumed["stages"][0]["cursor"] == 2
+    assert resumed["stages"][1:] == result["stages"][1:]
+    assert resumed["extensions"][0]["extra"] == 1
+    row = flow.lookup(db, key)
+    assert (
+        allowance(
+            db,
+            row.id,
+            result["stages"][0]["checkpoint"],
+            "api",
+            Profile(api=1),
+            Limits(),
+        )
+        == 0
+    )
+
+
+def test_http_retry_and_resume(cfg, db, monkeypatch):
+    from jobegal.vacancies import public, runner
+
+    calls = []
+
+    async def resolve(host):
+        return ["93.184.216.34"]
+
+    async def read(self, request, **kwargs):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("fixture")
+        return httpx.Response(
+            200,
+            request=request,
+            headers={"content-type": "text/plain"},
+            content=b"User-agent: *\nAllow: /",
+        )
+
+    original = runner.run
+
+    async def isolated(*a, **kw):
+        return await original(*a, resolver=resolve, **kw)
+
+    monkeypatch.setattr(flow, "extract", isolated)
+    monkeypatch.setattr(public.httpx.AsyncClient, "send", read)
+    db.add(
+        Company(
+            name="Example",
+            domain="example.com",
+            source_url="https://example.com",
+            verification_status="verified",
+        )
+    )
+    db.commit()
+    cfg.vacancy_paths = {"example.com": ["/"]}
+    p = Profile(offline=False, providers=["http"], http=1)
+    r = flow.execute(cfg, "quick", p)
+    assert r["usage"]["http"] == len(calls) == 1 and r["blocked"] == {
+        "vacancies": "http"
+    }
+    resumed = flow.execute(cfg, key=r["run_id"], extension=("vacancies", "http", 1))
+    assert resumed["usage"]["http"] == len(calls) == 2
+    assert resumed["blocked"] == {"vacancies": "http"}
+
+
+def test_backup_before_migration(cfg, tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    from jobegal.workflow.maintenance import validate
+
+    migration = Config("alembic.ini")
+    command.downgrade(migration, "0007")
+    with Session(make_engine(cfg)) as db:
+        db.add(
+            Company(
+                name="Prior", domain="example.com", source_url="https://example.com"
+            )
+        )
+        db.commit()
+    with flow.mutex(cfg), pytest.raises(Timeout):
+        backup(cfg)
+    snap = Path(backup(cfg, 1))
+    assert snap.name.endswith("0007.sqlite") and snap.stat().st_mode & 0o777 == 0o600
+    with closing(sqlite3.connect(snap)) as con:
+        assert validate(con) == "0007"
+    # Simulate a partially applied DDL step, forcing a real Alembic failure.
+    with closing(sqlite3.connect(cfg.jobegal_db)) as con:
+        con.execute("CREATE TABLE workflow_stages (id INTEGER)")
+    from sqlalchemy.exc import OperationalError
+
+    with pytest.raises(OperationalError):
+        command.upgrade(migration, "head")
+    fresh = cfg.model_copy(update={"jobegal_db": tmp_path / "recovered.sqlite"})
+    restore(fresh, snap, True)
+    monkeypatch.setenv("JOBEGAL_DB", str(fresh.jobegal_db))
+    command.upgrade(migration, "head")
+    command.check(migration)
+    backup(fresh, 1)
+    with closing(sqlite3.connect(fresh.jobegal_db)) as con:
+        assert validate(con) == "0008" and con.execute(
+            "select name from companies"
+        ).fetchone() == ("Prior",)
+    assert snap.is_file()
+    with pytest.raises(ValueError):
+        restore(fresh, snap, True)
+
+
+@pytest.mark.parametrize(
+    "location,arrangement,title,expected",
+    [
+        ("Mumbai / Ahmedabad", None, "Senior Python Developer", True),
+        ("India", "Remote", "Python Developer", True),
+        ("Remote India", None, "Python Developer", True),
+        ("Remote US", None, "Python Developer", False),
+        ("Pune", None, "Python Developer", False),
+        ("Ahmedabad", None, "Python Developer Advocate", True),
+        ("Ahmedabad", None, "Java Developer", False),
+        ("Ahmedabad", None, "Pythonic Developer", False),
+    ],
+)
+def test_relevance(location, arrangement, title, expected):
+    from jobegal.workflow.scope import relevant
+
+    p = Profile(
+        cities=["Ahmedabad"],
+        countries=["India"],
+        remote=True,
+        roles=["Python Developer"],
+    )
+    assert (
+        relevant(dict(location=location, arrangement=arrangement, title=title), p)
+        == expected
+    )
+
+
+def test_scoped_run_cv_and_redaction(cfg, db, monkeypatch, capsys):
+    from jobegal.workflow.reports import rankings
+
+    fixture = bundle(db)
+    p = Profile(
+        cities=["Ahmedabad"], roles=["Python Developer"], versions=[1], minimum=60
+    )
+    r = flow.execute(cfg, "maximum", p, bundle=fixture)
+    key = r["run_id"]
+    db.get(Company, 1).location = "Mumbai"
+    db.commit()
+    assert rankings(db, p, key)[0]["versions"] == [1]
+    assert not rankings(db, p.model_copy(update={"exclude": ["example.com"]}))
+    assert not rankings(db, p.model_copy(update={"industries": ["Banking"]}))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["jobegal", "export", "recommendations", "--format", "json", "--run-id", key],
+    )
+    main()
+    assert json.loads(capsys.readouterr().out)[0]["job"] == 1
+    with pytest.raises(ValueError):
+        flow.execute(Settings(_env_file=None), key=key)
+    remove(db, 1)
+    db.commit()
+    with pytest.raises(ValueError):
+        rankings(db, p, key)
+
+
+def test_unrelated_cached_jobs_and_frozen_selection(cfg, db):
+    from jobegal.matching.runner import run
+    from jobegal.models import Job
+    from jobegal.workflow.reports import rankings
+
+    r = flow.execute(cfg, "maximum", Profile(), bundle=bundle(db))
+    url = "https://example.com/jobs/99"
+    db.add(
+        Job(
+            company_id=1,
+            title="Python Developer",
+            url=url,
+            posting_url=url,
+            source_url=url,
+            location="Ahmedabad",
+        )
+    )
+    db.commit()
+    run(cfg, "maximum")
+    assert len(rankings(db, Profile())) == 2
+    assert len(rankings(db, Profile(), r["run_id"])) == 1
+    restricted = flow.execute(cfg, "maximum", Profile(exclude=["Example"]))
+    assert not rankings(db, Profile(), restricted["run_id"])
+    assert restricted["stages"][6]["matched"] == 0
+
+
+@pytest.mark.parametrize("stage", ["ranking", "report"])
+def test_timeout_at_projection(cfg, db, stage, monkeypatch):
+    from jobegal.workflow.context import active
+
+    target = "recommend" if stage == "ranking" else "counts"
+    original = getattr(flow, target)
+
+    def timeout(*a, **kw):
+        active.get().stage_deadline = 0
+        return original(*a, **kw)
+
+    monkeypatch.setattr(flow, target, timeout)
+    r = flow.execute(cfg, "maximum", Profile(), bundle=bundle(db))
+    assert r["status"] == "paused" and r["profile"]["duration_policy"] == "session"
+    monkeypatch.setattr(flow, target, original)
+    resumed = flow.execute(cfg, key=r["run_id"])
+    assert resumed["status"] == "completed"
+    assert resumed["stages"][0] == r["stages"][0]
+
+
+def test_startup_failure(cfg, monkeypatch):
+    def bad(*a):
+        raise RuntimeError("private")
+
+    monkeypatch.setattr(flow, "make_engine", bad)
+    with pytest.raises(ValueError, match="Busy"):
+        flow.launch(cfg, "quick", Profile())
+    with pytest.raises(RuntimeError):
+        flow.execute(cfg, "quick")
+    with flow.mutex(cfg):
+        pass
+
+
+@pytest.mark.parametrize(
+    "action,expected", [("pause", "paused"), ("cancel", "cancelled")]
+)
+def test_control_at_final_commit(cfg, db, monkeypatch, action, expected):
+    original = flow.Worker.dispatch
+
+    def control_at_boundary(self, s):
+        value = original(self, s)
+        if s.name == "report":
+            flow.control(db, self.run.run_key, action)
+        return value
+
+    monkeypatch.setattr(flow.Worker, "dispatch", control_at_boundary)
+    r = flow.execute(cfg, "quick")
+    assert r["status"] == expected
+    resumed = flow.execute(cfg, key=r["run_id"])
+    assert resumed["status"] == ("partial" if action == "pause" else "cancelled")
+
+
+def test_control_is_not_network_evidence(cfg, db):
+    import asyncio
+
+    from jobegal.models import Job
+    from jobegal.verification.evidence import collect
+    from jobegal.workflow.context import StopSession
+
+    class Halt:
+        async def get(self, url):
+            raise StopSession
+
+    flow.execute(cfg, "maximum", Profile(), bundle=bundle(db))
+    with pytest.raises(StopSession):
+        asyncio.run(collect(db, db.get(Job, 1), [], Halt(), "deep"))
+
+
+def test_backup_rejects_linked_paths(cfg, tmp_path):
+    link = tmp_path / "alias"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError):
+        backup(cfg.model_copy(update={"jobegal_db": link / cfg.jobegal_db.name}))
+    dest = cfg.model_copy(update={"jobegal_db": link / "new.sqlite"})
+    with pytest.raises(ValueError):
+        restore(dest, backup(cfg), True)
+    assert not dest.jobegal_db.exists()
+
+
+def test_csv_prefixes():
+    for prefix in [" =", "\ufeff\t+", "\x00-", "\r@"]:
+        assert "'" + prefix in encode([dict(title=prefix + "2+2")], "csv")

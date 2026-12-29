@@ -107,3 +107,24 @@ readiness claim. The detailed checklists below remain unexecuted live checks.
 - [ ] Compare every selected version and tie. Check mandatory gaps, unknown-credit calibration and generic project overlap. Recompute pre-v2 matches and verify historical assessments remain separate.
 - [ ] Advance past a Phase 5 due date. Check stale forms, independent listings, invalid clocks and suppressed URLs against the recommendation, dashboard and exports.
 - [ ] Confirm loopback-only access, redacted invalid input errors, formula escaping, session cleanup and scoped deletion of multiple revisions. Review WAL, journal, downloads, backup expiry and restore procedures separately from logical deletion.
+
+### Release hardening checks
+
+Offline regression coverage includes cumulative reservations across retries and
+resumes, blocked discovery continuation, late pause and cancellation, worker
+startup failure, report deadlines, run membership, redaction, spreadsheet prefixes,
+linked backup paths and recovery after a failed upgrade. See the [measured offline
+timings](architecture.md#offline-measurements). These checks do not establish live readiness.
+
+Before operational use, complete the following in an approved private environment.
+
+- [ ] Restore a 0007 snapshot to a fresh path and verify 0008 counts, permissions,
+      schema, available disk space and retention before switching databases.
+- [ ] Exercise worker interruption and dashboard reruns. Confirm one writer,
+      no automatic restart, and no extra request until an explicit extension.
+- [ ] Compare History and exported run membership with database totals for
+      excluded employers, multi-location jobs, remote roles and deleted CVs.
+- [ ] Check loopback binding, sensitive export storage and suppressed links.
+- [ ] Only after separate authorization, validate provider free grants, retry
+      accounting, redirect permissions and outage behavior with controlled traffic.
+      Stop on any ambiguous charge. Validate CV accuracy privately with consent.

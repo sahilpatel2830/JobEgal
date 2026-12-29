@@ -145,9 +145,16 @@ Quick uses shorter IT, directory and search plans, recent sources, due checks,
 existing evidence and unchanged-match reuse. Deep adds broader employer and
 career research. Maximum includes employee organizational evidence and all
 enabled strategies, subject to caps. No mode proves exhaustive coverage. Excluded
-employers remain stored. Industry and city filters apply to known employer metadata,
-so an employer's location can differ from a posting's location. Job location
-preferences belong to each CV.
+employers remain stored. Exclusions match employer names and domains. Known
+industries are filtered while unknown industries remain candidates. Headquarters
+cannot disqualify a branch or remote job. Posting fields determine city, country,
+remote eligibility and role token matches. CV preferences still apply independently.
+
+Run recommendations and gaps require explicit canonical IDs from completed matching,
+including assessed cache hits, and the run's frozen CV selection. Current evidence,
+scope and redaction are checked again. First discovery dates distinguish existing
+records. Older checkpoints without membership return no scoped recommendations.
+Database views remain available separately.
 
 ### Safety and recovery
 
@@ -157,12 +164,15 @@ uses its own sessions and a context-local lock, reserved key, filters and policy
 The dashboard reads committed progress outside the writer lock. Pause and cancel
 requests update the parent. The worker polls at safe task or batch boundaries.
 Requests in flight and atomic database steps can finish before the worker stops.
-Duration limits apply per invocation. Stage limits live under limits by stage
+The only duration_policy is "session". Each invocation restarts elapsed time
+and each resumed stage receives its own time window within that session.
+Ranking and aggregate reporting poll for deadline and control changes. Stage limits live under limits by stage
 name with api, http and seconds keys. Concurrency is deliberately restricted to one.
 
 Provider requests reserve account credits under the lock before dispatch.
 The coordinator computes remaining parent API and public HTTP budgets from
-persistent ledgers. Resuming a child retains its original cap and usage. Per-provider
+persistent ledgers. Each attempt including retries checks both cumulative limits before reservation.
+The smaller remaining stage or parent allowance applies, floored at zero. Per-provider
 caps apply to Tinyfish jointly across search and fetch and to Firecrawl across map
 and scrape. Ambiguous outcomes retain reservations and suspend further provider
 dispatch for this workflow. Authentication failures also suspend dispatch.
@@ -174,7 +184,10 @@ AI adapter, public dashboard authentication or Sheets connector is installed.
 A hard failure stops dependent stages. Correct the cause and resume the parent.
 A provider or extraction failure can leave a partial stage and allow downstream
 processing of stored evidence. Completed and terminal partial stages are skipped
-on recovery. Use a new scan to refresh incomplete coverage or raise count caps.
+on recovery. Count-limited coverage requires a new scan. A blocked request
+retains its cursor and makes a partial parent resumable only with an explicit
+budget extension for that stage and resource. Other finished stages stay intact.
+A plain resume never adds capacity. Fixture recovery cannot enter the real database.
 An interrupted, paused or failed run can resume. Cancelled and redacted runs are
 terminal. After process exit the OS releases the lock and doctor or History
 reclassifies stale active runs. A restart never auto-launches work. The original
@@ -189,9 +202,9 @@ includes all stages. Seed, JSON projection and final recovery are timed separate
 
 | Jobs | Seed | Maximum | Coordination | Verification | Dedup | Matching | Ranking | Aggregate report | Quick unchanged | JSON report | Recovery |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 0.152 | 1.548 | 0.056 | 0.497 | 0.064 | 0.473 | 0.286 | 0.005 | 0.796 | 0.242 | 0.0105 |
-| 1,000 | 0.189 | 10.904 | 0.056 | 3.562 | 0.206 | 4.215 | 2.640 | 0.005 | 5.489 | 2.849 | 0.0127 |
-| 5,000 | 0.655 | 67.520 | 0.083 | 25.116 | 1.126 | 23.955 | 16.208 | 0.005 | 32.952 | 16.269 | 0.0147 |
+| 100 | 0.134 | 1.245 | 0.045 | 0.4105 | 0.0456 | 0.3669 | 0.2169 | 0.0045 | 0.728 | 0.204 | 0.0109 |
+| 1,000 | 0.167 | 10.17 | 0.049 | 3.5784 | 0.1387 | 3.7379 | 2.442 | 0.0047 | 5.215 | 2.329 | 0.0119 |
+| 5,000 | 0.47 | 57.943 | 0.045 | 19.9968 | 0.8085 | 21.409 | 14.9696 | 0.0048 | 30.655 | 14.934 | 0.0125 |
 
 Coordination is elapsed time outside timed stage dispatch, including parent and
 stage bookkeeping. JSON includes rebuilding recommendations from the database.

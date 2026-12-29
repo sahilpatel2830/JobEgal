@@ -148,32 +148,50 @@ History first. A terminal partial scan may need a new manual run after correctin
 permissions or limits. Recompute after CV or scoring changes. If package checks
 fail, confirm the interpreter and rerun installation inside the venv.
 
-Before an upgrade, stop writers and take a validated snapshot. The backup command
-requires 0008. For older revisions use the SQLite backup API before migrating.
+### Continue a request-limited run
+
+Check History or scan status for blocked stages. Regular resume grants no requests.
+For example, only if you authorize two additional API attempts for blocked discovery,
+use the History extension control or run
 
 ```sh
-python - <<'PY'
-from jobegal.config import Settings
-from contextlib import closing
-from pathlib import Path
-import sqlite3
-source = Settings().jobegal_db.resolve()
-target = Path("private/pre-upgrade.sqlite")
-with target.open("xb"):
-    pass
-with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True)) as src, closing(sqlite3.connect(target)) as dst:
-    src.backup(dst)
-    assert dst.execute("pragma integrity_check").fetchall()==[("ok",)]
-PY
-alembic upgrade head
-alembic check
+python -m jobegal scan resume --run-id RUN_ID --extend discovery api 2
+```
+
+This increases the cumulative run cap and any explicit discovery cap. Provider
+caps, free allowance checks and permission rules still apply. Use http for public
+requests. The session clock restarts on resume. Completed downstream work stays
+complete. Run Quick manually to process newly available evidence after continuation.
+
+Without a run selection the dashboard and reports query the database. Select
+a run for scoped recommendations, gaps and coverage. For example, run
+
+```sh
+python -m jobegal report recommendations --run-id RUN_ID
+python -m jobegal export gaps --run-id RUN_ID --format csv
+```
+
+### Before upgrading an existing database
+
+Stop all writers. With the new code and JOBEGAL_DB pointing to the original
+database, back up **before** running Alembic. Revision 0007 is supported directly.
+Copy the returned path without its JSON quotes. Prefer migrating a separate copy.
+
+```sh
+umask 077
+mkdir -p private
 python -m jobegal backup
-# Optional retention removes older matching snapshots. Default keeps all.
-python -m jobegal backup --keep 5
-# Replace BACKUP_PATH with the path printed above. Use a NEW destination.
-JOBEGAL_DB=private/restored.sqlite python -m jobegal restore BACKUP_PATH --confirm
+JOBEGAL_DB=private/restored.sqlite python -m jobegal restore "BACKUP_PATH" --confirm
+JOBEGAL_DB=private/restored.sqlite alembic upgrade head
+JOBEGAL_DB=private/restored.sqlite alembic check
 JOBEGAL_DB=private/restored.sqlite python -m jobegal doctor
 ```
+
+Use a new destination and private directories without symlinks. On failure keep
+the original and restore the snapshot again to another unused path. Snapshot
+files are owner-only. Default retention keeps all snapshots. Optional
+`python -m jobegal backup --keep 5` prunes older validated backups for that
+revision. Migration, backup and workflow execution share the database lock.
 
 Backups retain schema metadata in alembic_version. Restore verifies integrity and
 foreign keys, refuses an existing target and requires confirmation. Inspect record

@@ -390,7 +390,7 @@ async def execute(db, state, scan, run, public, gateway, deadline):
                 and str(exc) != "unconfirmed ownership"
             ):
                 portal_status(page, "inaccessible")
-        except (asyncio.CancelledError, TimeoutError):
+        except (asyncio.CancelledError, TimeoutError, context.RequestLimit):
             raise
         except Exception as exc:
             from sqlalchemy.exc import SQLAlchemyError

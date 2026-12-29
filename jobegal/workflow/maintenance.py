@@ -29,12 +29,29 @@ def validate(db):
         or db.execute("pragma foreign_key_check").fetchone()
     ):
         raise ValueError("Invalid database")
-    return db.execute("select version_num from alembic_version").fetchone()[0]
+    versions = db.execute("select version_num from alembic_version").fetchall()
+    if len(versions) != 1 or versions[0][0] not in {
+        f"{n:04d}" for n in range(1, int(HEAD) + 1)
+    }:
+        raise ValueError("Unknown schema")
+    rev = versions[0][0]
+    tables = {
+        r[0] for r in db.execute("select name from sqlite_master where type='table'")
+    }
+    required = {"companies", "jobs", "scan_history", "api_usage"}
+    if rev >= "0007":
+        required.update({"candidate_profiles", "cv_versions", "match_history"})
+    if rev >= "0008":
+        required.update({"workflow_stages", "personal_tracking"})
+    if not required <= tables:
+        raise ValueError("Incomplete schema")
+    return rev
 
 
 def snapshot(source, target):
     if (
-        source.is_symlink()
+        any(parent.is_symlink() for path in (source, target) for parent in path.parents)
+        or source.is_symlink()
         or not source.is_file()
         or target.is_symlink()
         or any(
@@ -51,10 +68,9 @@ def snapshot(source, target):
             ) as src,
             closing(sqlite3.connect(target)) as dst,
         ):
-            if validate(src) != HEAD:
-                raise ValueError
+            revision = validate(src)
             src.backup(dst)
-            if validate(dst) != HEAD:
+            if validate(dst) != revision:
                 raise ValueError
     except BaseException:
         target.unlink(missing_ok=True)
@@ -68,18 +84,40 @@ def backup(cfg, keep=0):
     root = cfg.jobegal_db.parent / (cfg.jobegal_db.name + ".backups")
     if root.is_symlink():
         raise ValueError
+    if (
+        cfg.jobegal_db.is_symlink()
+        or not cfg.jobegal_db.is_file()
+        or any(p.is_symlink() for p in root.parents)
+    ):
+        raise ValueError
     root.mkdir(mode=0o700, exist_ok=True)
+    if root.stat().st_mode & 0o077:
+        raise ValueError("Private backup directory required")
     with mutex(cfg):
-        name = datetime.now(UTC).strftime("jobegal-%Y%m%dT%H%M%S%f-0008.sqlite")
+        with closing(
+            sqlite3.connect(cfg.jobegal_db.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            rev = validate(db)
+        name = datetime.now(UTC).strftime(f"jobegal-%Y%m%dT%H%M%S%f-{rev}.sqlite")
         path = snapshot(cfg.jobegal_db, root / name)
         if keep:
             for old in sorted(
                 root.glob(
-                    "jobegal-" + "[0-9]" * 8 + "T" + "[0-9]" * 12 + "-0008.sqlite"
+                    "jobegal-" + "[0-9]" * 8 + "T" + "[0-9]" * 12 + f"-{rev}.sqlite"
                 ),
                 reverse=True,
             )[keep:]:
                 if old.name < name and old.is_file() and not old.is_symlink():
+                    try:
+                        with closing(
+                            sqlite3.connect(
+                                old.resolve().as_uri() + "?mode=ro", uri=True
+                            )
+                        ) as prior:
+                            if validate(prior) != rev:
+                                continue
+                    except (ValueError, sqlite3.Error):
+                        continue
                     old.unlink()
         return path
 

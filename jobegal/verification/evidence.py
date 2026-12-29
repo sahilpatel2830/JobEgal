@@ -14,6 +14,7 @@ from jobegal.discovery.providers import now
 from jobegal.models import Extraction, ScanHistory, VacancyObservation, VacancyScan
 from jobegal.vacancies.ats import tenant
 from jobegal.vacancies.public import Denied, safe_url
+from jobegal.workflow.context import StopSession
 
 from .identity import authorized, clean
 
@@ -256,6 +257,8 @@ async def collect(db, j, docs, public, mode):
                         data.decode("utf8", "replace"),
                     )
                 )
+            except StopSession:
+                raise
             except (httpx.HTTPError, Denied, ValueError, TimeoutError, OSError) as exc:
                 facts.append(
                     event(

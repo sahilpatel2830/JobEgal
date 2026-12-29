@@ -7,7 +7,7 @@
   "industries": [],
   "strategies": ["IT","enterprise","GCC","employee","technology","expansion","directory","search"],
   "exclude": [], "versions": [], "minimum": 70,
-  "providers": [], "offline": true, "concurrency": 1,
+  "providers": [], "offline": true, "duration_policy": "session", "concurrency": 1,
   "seconds": 600, "jobs": 500, "employers": 100, "pages": 200,
   "api": 0, "http": 0, "limits": {"discovery": {"api": 0}},
   "provider_limits": {"tinyfish": 0, "firecrawl": 0},

@@ -336,6 +336,7 @@ class Gateway:
         if provider in self.disabled:
             raise Blocked("provider suspended")
         for attempt in range(3):
+            context.before_request(db, "api")
             if not context.provider_allowed(db, provider):
                 raise Blocked("workflow quota or suspension")
             calls = db.scalar(
@@ -369,6 +370,7 @@ class Gateway:
                 )
             ):
                 raise Blocked("unsettled attempt requires review")
+            context.before_request(db, "api")
             item = ApiUsage(
                 scan_id=self.scan.id,
                 request_key=uuid4().hex,

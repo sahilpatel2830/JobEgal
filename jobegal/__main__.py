@@ -42,7 +42,7 @@ def fixture(path, p, mode, dry=False):
             with Session(engine) as db:
                 result["recommendations"] = report(db, "recommendations", p)
         engine.dispose()
-        return dict(synthetic=True, **result)
+        return result | {"synthetic": True}
 
 
 def main():
@@ -54,6 +54,7 @@ def main():
         choices=["quick", "deep", "maximum", "status", "pause", "cancel", "resume"],
     )
     scan.add_argument("--run-id")
+    scan.add_argument("--extend", nargs=3, metavar=("STAGE", "RESOURCE", "ADDITIONAL"))
     scan.add_argument("--fixture")
     scan.add_argument("--dry-run", action="store_true")
     scan.add_argument("--offline", action="store_true", default=None)
@@ -79,6 +80,7 @@ def main():
     ):
         cmd.add_argument("--profile")
         if cmd.prog.split()[-1] in ("report", "export"):
+            cmd.add_argument("--run-id")
             cmd.add_argument("kind", choices=KINDS, nargs="?", default="coverage")
             cmd.add_argument("--format", choices=["json", "csv"])
     sub.add_parser("backup").add_argument("--keep", type=int, default=0)
@@ -99,6 +101,11 @@ def main():
             mode, key, path, dry, profile = (
                 args.pop(k) for k in ("mode", "run_id", "fixture", "dry_run", "profile")
             )
+            extension = args.pop("extend")
+            if extension:
+                if mode != "resume":
+                    raise ValueError
+                extension[2] = int(extension[2])
             if mode in ("quick", "deep", "maximum"):
                 if key:
                     raise ValueError
@@ -117,7 +124,7 @@ def main():
             ):
                 raise ValueError
             elif mode == "resume":
-                result = execute(cfg, key=key)
+                result = execute(cfg, key=key, extension=extension)
             else:
                 with Session(make_engine(cfg)) as db:
                     recover(db, cfg)
@@ -125,11 +132,13 @@ def main():
                         history(db, key) if mode == "status" else control(db, key, mode)
                     )
         else:
+            if args["run_id"] and args["profile"]:
+                raise ValueError
             p = load(args["profile"])
             with Session(make_engine(cfg)) as db:
                 print(
                     encode(
-                        report(db, args["kind"], p),
+                        report(db, args["kind"], p, args["run_id"]),
                         args["format"] or (p.format if cmd == "export" else "json"),
                     )
                 )

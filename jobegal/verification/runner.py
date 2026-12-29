@@ -19,6 +19,7 @@ from jobegal.models import (
 )
 from jobegal.vacancies.public import PublicGateway, pinned_client, resolve
 from jobegal.workflow import context
+from jobegal.workflow.scope import relevant
 
 from .duplicates import CandidateIndex, rebuild, record_pairs
 from .evidence import Document, collect, event
@@ -61,6 +62,16 @@ def plan(db, mode, records, limit, job, company, location, ats, status, due_only
         )
     ids = []
     for j in db.scalars(q.order_by(Job.id)):
+        ctx = context.active.get()
+        if ctx and mode != "deduplicate":
+            context.checkpoint()
+            row = dict(
+                title=j.title,
+                location=j.location,
+                arrangement=json.loads(j.details or "{}").get("arrangement"),
+            )
+            if not relevant(row, ctx.profile):
+                continue
         if (due_only or (mode == "quick" and not job and not records)) and not due(
             db, j
         ):

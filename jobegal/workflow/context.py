@@ -67,3 +67,44 @@ def guard_resume(db, key):
         select(Stage.id).filter_by(child_key=key)
     ):
         raise ValueError("Resume the parent workflow")
+
+
+class StopSession(TimeoutError):
+    """A parent control or deadline, never evidence of an unavailable site."""
+
+
+class RequestLimit(Exception):
+    """Unstarted request. Preserve the cursor so the user can extend its budget."""
+
+
+def allowance(db, parent, key, kind, profile, cap):
+    from jobegal.models import PublicRequest, VacancyScan
+
+    stmt = (
+        select(Stage.child_key)
+        .join(ScanHistory, ScanHistory.run_key == Stage.child_key)
+        .where(Stage.parent_id == parent)
+    )
+    if kind == "api":
+        stmt = stmt.join(ApiUsage, ApiUsage.scan_id == ScanHistory.id)
+    else:
+        stmt = stmt.join(VacancyScan, VacancyScan.scan_id == ScanHistory.id).join(
+            PublicRequest, PublicRequest.run_id == VacancyScan.id
+        )
+    ledger = stmt.subquery()
+    total, used = db.execute(
+        select(
+            func.count(), func.count().filter(ledger.c.child_key == key)
+        ).select_from(ledger)
+    ).one()
+    limit = getattr(cap, kind)
+    left = getattr(profile, kind) - total
+    return max(0, min(left, limit - used if limit is not None else left))
+
+
+def before_request(db, kind):
+    ctx = active.get()
+    if ctx:
+        ctx.poll(force=True)
+        if allowance(db, ctx.parent, ctx.key, kind, ctx.profile, ctx.cap) <= 0:
+            raise RequestLimit(kind)

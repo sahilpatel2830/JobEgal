@@ -21,6 +21,7 @@ from jobegal.models import (
 )
 from jobegal.verification.report import canonical_vacancies
 from jobegal.workflow import context
+from jobegal.workflow.scope import relevant
 
 from .profiles import Candidate, Preferences, normalize
 from .requirements import extract_requirements
@@ -158,6 +159,7 @@ def run(
                 ids = job_ids(db, company, job)
                 state = dict(
                     config=VERSION,
+                    included=[],
                     mode=mode,
                     ids=ids,
                     versions=[v.id for v in selected],
@@ -213,10 +215,16 @@ def run(
                             raise TimeoutError
                         group = state["ids"][state["cursor"] : state["cursor"] + 100]
                         for row, key, q, old in batch(db, group, profiles):
+                            state["cursor"] += 1
+                            ctx = context.active.get()
+                            if ctx and not relevant(row, ctx.profile):
+                                continue
                             if time.monotonic() >= deadline:
                                 raise TimeoutError
                             if not eligible(row, state["filters"]):
                                 continue
+                            if ctx:
+                                state.setdefault("included", []).append(row["id"])
                             if all(old.values()) and state["mode"] == "quick":
                                 state["reused"] += len(old)
                                 continue
@@ -258,7 +266,6 @@ def run(
                             state["processed"] += 1
                             if state["processed"] >= state["limit"]:
                                 break
-                        state["cursor"] += len(group)
                         scan.checkpoint = dump(state)
                         db.commit()
                     scan.status = "complete"

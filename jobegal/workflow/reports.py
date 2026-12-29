@@ -25,7 +25,8 @@ from jobegal.models import (
 from jobegal.verification.lifecycle import ACTIVE
 from jobegal.verification.report import canonical_vacancies
 
-from .engine import MODULE, eligible, history
+from .engine import MODULE, history
+from .scope import eligible, relevant, run_scope
 
 KINDS = ("employers", "verified", "recommendations", "gaps", "coverage", "usage")
 STATES = (
@@ -189,9 +190,25 @@ def employers(db):
         )
 
 
-def report(db, kind, p):
+def rankings(db, p, key=None):
+    allowed = None
+    if key:
+        p, allowed = run_scope(db, key)
+        if not allowed:
+            return []
+    scoped = set(db.scalars(select(Job.id).where(Job.company_id.in_(eligible(db, p)))))
+    if allowed is not None:
+        scoped.intersection_update(allowed)
+    return recommend(db, p.versions, p.minimum, allowed=scoped, scope=p)
+
+
+def report(db, kind, p, key=None):
+    if key and kind not in ("recommendations", "gaps", "coverage"):
+        raise ValueError("Global report")
+
     if kind == "employers":
-        return list(employers(db))
+        ids = set(eligible(db, p))
+        return [r for r in employers(db) if r["id"] in ids]
     if kind == "usage":
         return [
             dict(
@@ -215,10 +232,13 @@ def report(db, kind, p):
         for r in db.scalars(
             select(ScanHistory).filter_by(module=MODULE).order_by(ScanHistory.id.desc())
         ):
+            if key and key != r.run_key:
+                continue
             for s in history(db, r.run_key)["stages"]:
                 rows.append(dict(parent=r.run_key, run_status=r.status, **s))
         return rows
     if kind == "verified":
+        ids = set(eligible(db, p))
         domains = {c.id: c.domain for c in db.scalars(select(Company))}
         return [
             dict(source="https://" + domains[r["company_id"]])
@@ -236,17 +256,11 @@ def report(db, kind, p):
                 )
             }
             for r in canonical_vacancies(db)
-            if r["status"] in ACTIVE
+            if r["status"] in ACTIVE and r["company_id"] in ids and relevant(r, p)
         ]
     if kind not in ("recommendations", "gaps"):
         raise ValueError
-    # Use the same employer scope for direct exports as the run.
-    eligible_jobs = set(
-        db.scalars(select(Job.id).where(Job.company_id.in_(eligible(db, p))))
-    )
-    rows = [
-        r for r in recommend(db, p.versions, p.minimum) if r["job"] in eligible_jobs
-    ]
+    rows = rankings(db, p, key)
     if kind == "gaps":
         return gaps(rows)
     return [
@@ -254,6 +268,7 @@ def report(db, kind, p):
             k: r[k]
             for k in (
                 "job",
+                "first_seen",
                 "employer",
                 "title",
                 "location",

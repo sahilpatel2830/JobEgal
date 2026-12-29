@@ -35,8 +35,9 @@ from jobegal.vacancies.runner import run as extract
 from jobegal.verification.lifecycle import ACTIVE
 from jobegal.verification.runner import run as verify
 
-from .context import active
+from .context import RequestLimit, StopSession, active, allowance, checkpoint
 from .profile import STAGES, Bundle, Limits, Profile, configure
+from .scope import eligible, run_scope
 
 MODULE = "workflow"
 
@@ -87,6 +88,9 @@ def history(db, key):
         finished=row.finished_at,
         **json.loads(row.checkpoint),
         stages=result,
+        blocked={x["stage"]: x["budget"] for x in result if x["status"] == "blocked"},
+        resumable=row.status in {"paused", "interrupted", "failed", "pending"}
+        or (row.status == "partial" and any(x["status"] == "blocked" for x in result)),
         usage=dict(zip(("api", "http"), usage(db, row.id), strict=True)),
     )
 
@@ -131,7 +135,13 @@ def control(db, key, action):
             .where(
                 ScanHistory.module == MODULE,
                 ScanHistory.run_key == key,
-                ScanHistory.status.in_(["paused", "interrupted", "pending"]),
+                ScanHistory.status.in_(["paused", "interrupted", "pending", "failed"])
+                | (
+                    (ScanHistory.status == "partial")
+                    & ScanHistory.id.in_(
+                        select(Stage.parent_id).filter_by(status="blocked")
+                    )
+                ),
             )
             .values(status="cancelled", finished_at=now())
         )
@@ -156,7 +166,11 @@ def prepare(db, cfg, p, mode, dry=False):
             raise ValueError("Private credential in profile")
     if p.versions or db.scalar(select(CandidateProfile.id).filter_by(archived=False)):
         p = p.model_copy(update={"versions": [v.id for v in selection(db, p.versions)]})
-    data = dict(mode=mode, profile=p.model_dump())
+    data = dict(
+        mode=mode,
+        profile=p.model_dump(),
+        synthetic=bool(getattr(cfg, "_sandbox", False)),
+    )
     if dry:
         return dict(**data, stages=STAGES)
     run = ScanHistory(
@@ -206,6 +220,8 @@ class Worker:
         self.run = lookup(db, key)
         self.parent = self.run.id
         snapshot = json.loads(self.run.checkpoint)
+        if snapshot.get("synthetic") and not getattr(cfg, "_sandbox", False):
+            raise ValueError("Isolated run")
         self.mode = snapshot["mode"]
         self.profile = p = Profile.model_validate(snapshot["profile"])
         self.cfg = configure(cfg, p)
@@ -214,10 +230,10 @@ class Worker:
         self.deadline = time.monotonic() + p.seconds
         self.stage_deadline = self.deadline
 
-    def poll(self):
+    def poll(self, force=False):
         if time.monotonic() >= self.stage_deadline:
-            raise TimeoutError
-        if time.monotonic() >= self.next_poll:
+            raise StopSession
+        if force or time.monotonic() >= self.next_poll:
             self.next_poll = time.monotonic() + 0.2
             with Session(self.db.get_bind()) as reader:
                 if (
@@ -226,20 +242,56 @@ class Worker:
                     )
                     != "running"
                 ):
-                    raise TimeoutError
+                    raise StopSession
+
+    def extend(self, stage, kind, extra):
+        row = self.run
+        target = next((s for s in steps(self.db, row.id) if s.name == stage), None)
+        if (
+            row.status not in ("partial", "paused", "interrupted", "failed")
+            or not target
+            or target.status != "blocked"
+            or kind not in ("api", "http")
+            or json.loads(target.summary)["budget"] != kind
+            or type(extra) is not int
+            or extra <= 0
+        ):
+            raise ValueError("No matching blocked stage")
+        data = json.loads(row.checkpoint)
+        p = self.profile
+        setattr(p, kind, getattr(p, kind) + extra)
+        cap = p.limits.get(stage)
+        if cap and getattr(cap, kind) is not None:
+            setattr(cap, kind, getattr(cap, kind) + extra)
+        data["profile"] = p.model_dump()
+        data.setdefault("extensions", []).append(
+            dict(stage=stage, kind=kind, extra=extra, at=now().isoformat())
+        )
+        if not self.db.execute(
+            update(ScanHistory)
+            .where(ScanHistory.id == row.id, ScanHistory.status == row.status)
+            .values(checkpoint=json.dumps(data), status="pending", finished_at=None)
+        ).rowcount:
+            self.db.rollback()
+            raise ValueError
+        target.status = "pending"
+        self.db.commit()
+        self.db.refresh(row)
 
     def dispatch(self, s):
         db, p, cfg, b = self.db, self.profile, self.cfg, self.bundle
         self.key = s.child_key
         name = s.name
         cap = p.limits.get(name, Limits())
-        api, http = usage(db, self.parent)
-        calls = min(p.api - api, cap.api if cap.api is not None else p.api)
-        direct = min(p.http - http, cap.http if cap.http is not None else p.http)
+        self.cap = cap
+        calls = allowance(db, self.parent, self.key, "api", p, cap)
+        direct = allowance(db, self.parent, self.key, "http", p, cap)
         duration = min(cap.seconds or p.seconds, self.deadline - time.monotonic())
         if duration <= 0:
             raise TimeoutError
-        self.stage_deadline = time.monotonic() + duration
+        self.stage_deadline = min(self.deadline, time.monotonic() + duration)
+        if name != "discovery" and self.ids is None:
+            self.ids = eligible(db, p)
         c = child(db, s)
         runner = {
             "discovery": discover,
@@ -251,6 +303,25 @@ class Worker:
         }.get(name)
         mode = "deduplicate" if name == "deduplicate" else self.mode
         if c:
+            # Child gateways compare against their lifetime count, not a delta.
+            state = json.loads(c.checkpoint)
+            used = db.scalar(
+                select(func.count()).select_from(ApiUsage).filter_by(scan_id=c.id)
+            )
+            sent = db.scalar(
+                select(func.count())
+                .select_from(PublicRequest)
+                .join(VacancyScan)
+                .where(VacancyScan.scan_id == c.id)
+            )
+            if name in ("discovery", "intelligence"):
+                state["max_calls" if name == "discovery" else "calls"] = used + calls
+            elif name in ("vacancies", "verification"):
+                limits = state["limits"] if name == "vacancies" else state
+                limits.update(api=used + calls, http=sent + direct)
+            if name != "matching":
+                c.checkpoint = json.dumps(state)
+                db.commit()
             mode = "resume"
             args = dict(run_id=s.child_key)
         elif name == "discovery":
@@ -294,13 +365,21 @@ class Worker:
             args = dict(versions=p.versions, limit=p.jobs, minimum_score=p.minimum)
         else:
             if name == "ranking":
-                ranked = recommend(db, p.versions, p.minimum) if p.versions else []
+                _, included = run_scope(db, self.run.run_key)
+                ranked = (
+                    recommend(db, p.versions, p.minimum, allowed=included, scope=p)
+                    if p.versions
+                    else []
+                )
+                self.poll(force=True)
                 return dict(
                     status="complete" if p.versions else "partial",
                     matched=len(ranked),
                     **Counter(x["category"] for x in ranked),
                 )
-            return dict(status="complete", **counts(db))
+            summary = counts(db)
+            self.poll(force=True)
+            return dict(status="complete", scope="database totals", **summary)
         result = runner(cfg, mode, duration=duration, **args)
         if runner != match:
             result = asyncio.run(result)
@@ -364,7 +443,30 @@ class Worker:
         return result
 
     def execute(self):
-        db, row, p = self.db, self.run, self.profile
+        try:
+            return self._execute()
+        except BaseException:
+            self.db.rollback()
+            self.db.execute(
+                update(ScanHistory)
+                .where(
+                    ScanHistory.id == self.parent,
+                    ScanHistory.status.in_(["running", "pausing"]),
+                )
+                .values(status="interrupted")
+            )
+            self.db.execute(
+                update(ScanHistory)
+                .where(
+                    ScanHistory.id == self.parent, ScanHistory.status == "cancelling"
+                )
+                .values(status="cancelled", finished_at=now())
+            )
+            self.db.commit()
+            raise
+
+    def _execute(self):
+        db, row = self.db, self.run
         if row.status in ("completed", "partial", "cancelled", "redacted"):
             return history(db, row.run_key)
         if row.status == "cancelling":
@@ -372,26 +474,42 @@ class Worker:
             row.finished_at = now()
             db.commit()
             return history(db, row.run_key)
-        row.status = "running"
-        row.finished_at = None
+        if row.status == "pausing":
+            db.execute(
+                update(ScanHistory)
+                .where(ScanHistory.id == row.id, ScanHistory.status == "pausing")
+                .values(status="paused")
+            )
+            db.commit()
+            return history(db, row.run_key)
+        # Claim conditionally so a concurrent cancellation cannot be overwritten.
+        claimed = db.execute(
+            update(ScanHistory)
+            .where(ScanHistory.id == row.id, ScanHistory.status == row.status)
+            .values(status="running", finished_at=None)
+        ).rowcount
         db.commit()
+        db.refresh(row)
+        if not claimed:
+            return history(db, row.run_key)
         stages = steps(db, row.id)
         # Recoverable source failures have a partial child result. A hard
         # failure leaves dependent stages pending until this child resumes.
         for s in stages:
-            if s.status in ("complete", "partial"):
+            if s.status in ("complete", "partial", "blocked"):
                 continue
             db.refresh(row)
             if row.status != "running" or time.monotonic() >= self.deadline:
                 break
-            if s.name != "discovery" and self.ids is None:
-                self.ids = eligible(db, p)
             s.started = s.started or now()
             s.status = "running"
             db.commit()
             start = time.monotonic()
             try:
                 result = self.dispatch(s)
+            except RequestLimit as exc:
+                db.rollback()
+                result = dict(status="blocked", budget=str(exc))
             except (TimeoutError, KeyboardInterrupt):
                 db.rollback()
                 result = dict(status="paused")
@@ -401,24 +519,28 @@ class Worker:
             db.expire_all()
             status = result.pop("status")
             s.status = (
-                status if status in ("complete", "paused", "failed") else "partial"
+                status
+                if status in ("complete", "paused", "failed", "blocked")
+                else "partial"
             )
             if s.status == "partial" or result.get("coverage"):
                 result["outcome"] = status
                 s.status = "partial"
             c = child(db, s)
             s.scan_id = c.id if c else None
+            if c and status == "blocked":
+                c.status = "blocked"
+                saved = json.loads(c.checkpoint)
+                result["processed"] = saved.get("cursor", saved.get("index", 0))
             s.summary = json.dumps(
                 dict(result, elapsed=round(time.monotonic() - start, 4))
             )
-            s.finished = now() if s.status != "paused" else None
+            s.finished = now() if s.status not in ("paused", "blocked") else None
             db.commit()
             if s.status in ("paused", "failed"):
                 break
         db.refresh(row)
-        if row.status == "cancelling":
-            row.status = "cancelled"
-        elif any(s.status == "failed" for s in stages):
+        if any(s.status == "failed" for s in stages):
             row.status = "failed"
         elif row.status == "pausing" or any(
             s.status in ("paused", "pending") for s in stages
@@ -426,35 +548,35 @@ class Worker:
             row.status = "paused"
         else:
             row.status = (
-                "partial" if any(s.status == "partial" for s in stages) else "completed"
+                "partial"
+                if any(s.status in ("partial", "blocked") for s in stages)
+                else "completed"
             )
-        if row.status != "paused":
-            row.finished_at = now()
+        final = row.status
+        db.expire(row)
+        changed = db.execute(
+            update(ScanHistory)
+            .where(ScanHistory.id == self.parent, ScanHistory.status == "running")
+            .values(status=final, finished_at=None if final == "paused" else now())
+        ).rowcount
+        if not changed:
+            for before, after in [("pausing", "paused"), ("cancelling", "cancelled")]:
+                db.execute(
+                    update(ScanHistory)
+                    .where(ScanHistory.id == self.parent, ScanHistory.status == before)
+                    .values(
+                        status=after,
+                        finished_at=now() if after == "cancelled" else None,
+                    )
+                )
         db.commit()
+        db.refresh(row)
         return history(db, row.run_key)
-
-
-def eligible(db, p):
-    deny = {x.casefold() for x in p.exclude}
-    return [
-        c.id
-        for c in db.scalars(select(Company))
-        if not deny.intersection({c.name.casefold(), c.domain.casefold()})
-        and (
-            not p.cities
-            or not c.location
-            or any(x.casefold() in c.location.casefold() for x in p.places)
-        )
-        and (
-            not p.industries
-            or not c.industry
-            or any(i.casefold() in c.industry.casefold() for i in p.industries)
-        )
-    ]
 
 
 def counts(db):
     def count(model, *conditions):
+        checkpoint()
         return db.scalar(select(func.count()).select_from(model).where(*conditions))
 
     return dict(
@@ -470,52 +592,62 @@ def counts(db):
     )
 
 
-def execute(cfg, mode=None, p=None, key=None, dry=False, bundle=None):
-    if bundle and not (p and p.offline and getattr(cfg, "_sandbox", False)):
+def execute(cfg, mode=None, p=None, key=None, dry=False, bundle=None, extension=None):
+    if bundle and (key or not (p and p.offline and getattr(cfg, "_sandbox", False))):
         raise ValueError("Fixtures require an isolated temporary database")
+    if (extension and not key) or (dry and key):
+        raise ValueError
     lock = mutex(cfg)
+    engine = None
     lock.acquire()
-    engine = make_engine(cfg)
     try:
+        engine = make_engine(cfg)
         with Session(engine, expire_on_commit=False) as db:
             if not key:
                 key = prepare(db, cfg, p or Profile(), mode, dry)
                 if dry:
                     return key
             worker = Worker(db, cfg, key, lock, bundle)
+            if extension:
+                worker.extend(*extension)
             token = active.set(worker)
             try:
                 return worker.execute()
             finally:
                 active.reset(token)
     finally:
-        engine.dispose()
         lock.release()
+        if engine is not None:
+            engine.dispose()
 
 
-def launch(cfg, mode=None, p=None, key=None):
+def launch(cfg, mode=None, p=None, key=None, extension=None):
     # Hand off only plain data. No Streamlit objects, requests or shell commands.
     from concurrent.futures import Future
 
     ready = Future()
 
     def target():
-        engine = make_engine(cfg)
+        engine = None
         try:
+            engine = make_engine(cfg)
             with mutex(cfg) as lock, Session(engine, expire_on_commit=False) as db:
                 run_id = key or prepare(db, cfg, p, mode)
                 worker = Worker(db, cfg, run_id, lock, None)
+                if extension:
+                    worker.extend(*extension)
                 ready.set_result(run_id)
                 token = active.set(worker)
                 try:
                     worker.execute()
                 finally:
                     active.reset(token)
-        except Exception:
+        except BaseException:
             if not ready.done():
                 ready.set_exception(ValueError("Busy or invalid selection"))
         finally:
-            engine.dispose()
+            if engine is not None:
+                engine.dispose()
 
     Thread(target=target, name="jobegal-worker", daemon=False).start()
     return ready.result()

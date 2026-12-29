@@ -179,6 +179,7 @@ class PublicGateway:
         if cached:
             return cached.media, cached.content
         for attempt in range(2):
+            context.before_request(db, "http")
             if (
                 db.scalar(
                     select(func.count())
@@ -207,6 +208,7 @@ class PublicGateway:
             ip = public_ip(await asyncio.wait_for(self.resolver(h), 5))
             # Pin the validated address while preserving Host and TLS identity.
             pinned = httpx.URL(url).copy_with(host=ip)
+            context.before_request(db, "http")
             record = PublicRequest(
                 run_id=self.run.id, host=h, cache_key=key, outcome="interrupted"
             )
