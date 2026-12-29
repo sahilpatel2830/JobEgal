@@ -11,6 +11,8 @@ from sqlalchemy import select
 from jobegal.discovery.providers import now
 from jobegal.models import Assessment, CompanyIntelligence, JobMatch
 from jobegal.verification.lifecycle import ACTIVE, CLOSED
+from jobegal.workflow.context import checkpoint
+from jobegal.workflow.scope import relevant
 
 from .runner import batch, job_ids, selection
 
@@ -68,7 +70,7 @@ def eligibility(x, status, reasons):
     return ("Review" if concerns else "Actionable"), concerns
 
 
-def recommend(db, versions=(), minimum=0):
+def recommend(db, versions=(), minimum=0, *, allowed=None, scope=None):
     clock = now()
     selected = selection(db, versions)
     ids = [v.id for v in selected]
@@ -78,8 +80,15 @@ def recommend(db, versions=(), minimum=0):
         ).all()
     )
     rows = []
-    for group in batched(job_ids(db), 100):
+    jobs = job_ids(db)
+    if allowed is not None:
+        jobs = [id_ for id_ in jobs if id_ in allowed]
+    for group in batched(jobs, 100):
+        checkpoint()
         for r, _, q, results in batch(db, group, ids):
+            checkpoint()
+            if scope and not relevant(r, scope):
+                continue
             if not all(results.values()):
                 continue
             comparisons = {k: json.loads(m.rationale) for k, m in results.items()}
@@ -132,6 +141,7 @@ def recommend(db, versions=(), minimum=0):
             rows.append(
                 dict(
                     job=r["id"],
+                    first_seen=r.get("first_seen"),
                     employer=r["employer"],
                     title=r["title"],
                     location=r["location"],

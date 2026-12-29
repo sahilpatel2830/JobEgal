@@ -73,7 +73,7 @@ def canonical_vacancies(db, ids=None):
         )
 
 
-def show(engine, cfg):
+def show(engine, cfg, private=False):
     import streamlit as st
 
     with Session(engine) as db:
@@ -134,10 +134,23 @@ def show(engine, cfg):
             {
                 k: json.dumps(v) if isinstance(v, (list, dict)) else v
                 for k, v in r.items()
+                if not private
+                or k
+                not in {
+                    "application_url",
+                    "sources",
+                    "observations",
+                    "verification",
+                    "field_provenance",
+                }
             }
             for r in rows
         ],
-        "Verification evidence": checks,
+        "Verification evidence": [
+            {k: v for k, v in r.items() if k != "evidence"} for r in checks
+        ]
+        if private
+        else checks,
         "Duplicate pairs": pairs,
         "Verification scans": scans,
         "Failed checks": [s for s in scans if s["failures"] != "[]"],
@@ -162,7 +175,7 @@ def show(engine, cfg):
             for i in (pair["left"], pair["right"]):
                 j = db.get(Job, i)
                 st.text(
-                    f"{i} · {j.title} · {j.location} · {j.requisition or 'Unknown'}\n{j.source_url}\n{j.description or ''}"
+                    f"{i} · {j.title} · {j.location} · {j.requisition or 'Unknown'}\n{j.description or ''}"
                 )
         action = st.selectbox("Decision", ["reject", "confirm", "reset"])
         if st.button("Save duplicate decision"):

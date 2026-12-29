@@ -35,6 +35,7 @@ class Preferences(BaseModel):
     preferred: list[str] = []
     relocate: bool | None = None
     minimum_salary: float | None = Field(None, ge=0)
+    annualize_salary: bool = False
     salary_period: str | None = None
     salary_basis: str | None = None
     unknown_credit: float = Field(0.35, ge=0, le=0.49)
@@ -446,4 +447,10 @@ def remove(db, profile_id):
     for scan in db.scalars(select(ScanHistory).filter_by(module="matching")):
         if set(json.loads(scan.checkpoint)["versions"]) & set(ids):
             scan.checkpoint = dump(dict(versions=[], deleted=True))
+            scan.status = "redacted"
+    for scan in db.scalars(select(ScanHistory).filter_by(module="workflow")):
+        snapshot = json.loads(scan.checkpoint)
+        if set(snapshot["profile"]["versions"]) & set(ids):
+            snapshot["profile"]["versions"] = []
+            scan.checkpoint = dump(snapshot)
             scan.status = "redacted"

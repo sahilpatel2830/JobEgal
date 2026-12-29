@@ -1,0 +1,9 @@
+{
+ "discovery":[
+ {"group":"enterprise","company":"Example","url":"https://example.org/directory","website":"https://example.com","text":"Manufacturing enterprise with a Python team in Ahmedabad"},
+ {"group":"technology","company":"Example","url":"https://example.com/about","website":"https://example.com","text":"Example manufactures components in Ahmedabad with Python engineers."}
+ ],
+ "intelligence":[{"company_id":1,"url":"https://example.com/engineering","text":"Example is hiring backend engineers for its new technology centre in Ahmedabad. Our engineering team uses Python and FastAPI.","links":["https://example.com/careers"]}],
+ "vacancies":[{"company_id":1,"url":"https://example.com/careers","content":"<div class='job-card' data-job-id='123'><h2>Python Developer</h2><span class='location'>Ahmedabad</span><div class='description'>Required: Python and FastAPI. Build Python APIs. 2-4 years of experience.</div><a class='apply' href='/apply/123'>Apply</a></div>"}],
+ "candidates":[{"fields":{"years":3,"titles":["Python Developer"],"projects":["Build Python APIs with FastAPI"]},"preferences":{"locations":["Ahmedabad"]}},{"fields":{"years":1,"skills":["Flask"]}}]
+}

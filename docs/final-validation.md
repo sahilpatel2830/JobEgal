@@ -3,6 +3,38 @@
 Run only after all seven phases are complete and live testing is approved. Keep this list
 updated with each phase. Checkboxes require observed results. No live items have been verified.
 
+## Release gates in execution order
+
+Record date, commit, configuration, sample size, discrepancies and redacted evidence
+for each gate. Obtain separate owner approval for installation, each new live scope
+and private CV use. No step authorizes spending. Skip uncertain costs. Stop on a
+permission denial, unaccounted credit, unexpected external traffic, credential or
+CV exposure, invalid identity, unsafe link, destructive migration or false merge.
+Correct the cause and repeat the affected gates before expanding scope.
+
+| Gate | Required observation before proceeding |
+| --- | --- |
+| 1 · Installation | Follow [installation](installation.md) in a clean Python 3.12 environment. All pins install and pip check passes. |
+| 2 · Offline health | Doctor passes, loopback health returns 200, nine dashboard tabs load and isolated fixture leaves normal counts unchanged. |
+| 3 · Migration | Restore a copy, compare all earlier table counts and keys, upgrade to 0008 and verify zero foreign key errors and no schema drift. Test rollback on a disposable copy. |
+| 4 · Credentials | Enable only intended adapters. Inspect redacted readiness output and confirm no keys in logs or exports. |
+| 5 · Connectivity | After approval check permitted DNS/TLS and only documented free unauthenticated endpoints. Defer any metered operation until gate 6. |
+| 6 · Grant | Record dedicated account, confirmed balances, reset windows, per-operation ceiling and zero billing. Reconcile one permitted request with exactly one reservation. Stop on ambiguous outcomes. |
+| 7 · Controlled discovery | Start with one strategy and one attempt. Review every employer and directory-only lead. Require explicit independent ownership evidence for every corroborated domain. |
+| 8 · Career extraction | Inspect at least one IT and one non-IT board. Compare every extracted title, location, source and ID to the observed sample. Reconcile missing entries and pagination before marking complete. |
+| 9 · ATS | For every enabled adapter inspect at least one authorized tenant and a negative tenant test. Require zero cross-employer links. Keep untested adapters out of validated coverage. |
+| 10 · Verification | Inspect all sampled actionable links without submission. Require zero false active closures, generic pages, expired forms or blocked URLs classified as available. |
+| 11 · Duplicates | Review all automatic clusters plus at least ten near matches or the entire smaller sample. Require zero false consolidations and demonstrate reversal with sources intact. |
+| 12 · CV parsing | With consent compare every role, date, duration, skill and qualification against each original. Correct discrepancies locally before ranking. |
+| 13 · Matching | Hand-review ten highest actionable and ten review or excluded rows, or all if fewer. Record agreement counts, every incorrect exclusion, CV winner and mandatory gap. Require zero actionable mandatory violations. |
+| 14 · End to end | Run a bounded Quick scan. Reconcile every stage counter, current recommendation, usage entry and export. Pause, resume and check no repeated completed request. |
+| 15 · Deep | Increase one limit at a time. Record newly observed domains and opportunities by sector, inaccessible sources and checked coverage. Recheck gates 7–13. |
+| 16 · Maximum | Confirm all eight strategies have an explicit outcome, caps held, no expenditure and no unsupported completeness claims. Review newly added sources individually. |
+| 17 · Privacy and recovery | Test crash recovery, profile deletion, spreadsheet escaping and restoring a validated copy. Verify zero exposed secrets, external CV transmissions, duplicate workers or background schedules. Review backup expiry. |
+
+Document unresolved gaps and obtain independent sign-off before any operational
+readiness claim. The detailed checklists below remain unexecuted live checks.
+
 ## Phase 1 — Environment
 - [ ] Validate a clean Python 3.12 installation, database backup/restore, all migrations, API health and dashboard.
 - [ ] Verify secret routing without printing credentials. Check the effective network policy and TLS trust.
@@ -21,12 +53,6 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Compare stored points with dashboard explanations, expiry transitions and duplicate reruns. Measure ranking quality separately from confirmed vacancies.
 - [ ] Review data minimization, role-page exclusions, ATS tenant ownership and candidate career URLs before downstream use.
 - [ ] Reconcile shared usage and balances after interruption, retries and replay. Verify no paid dispatch.
-
-## Phases 4–7 — Future verification
-- [ ] Phase 4: validate permitted career and ATS handoff against primary sources.
-- [ ] Phase 5: verify vacancy quality, duplicates, closures and stale evidence.
-- [ ] Phase 6: evaluate private CV matching separately from employer research priority.
-- [ ] Phase 7: exercise the manual end-to-end journey, failure recovery, exports, privacy controls and restore.
 
 ## Phase 4 live checks after all seven phases
 
@@ -81,3 +107,24 @@ updated with each phase. Checkboxes require observed results. No live items have
 - [ ] Compare every selected version and tie. Check mandatory gaps, unknown-credit calibration and generic project overlap. Recompute pre-v2 matches and verify historical assessments remain separate.
 - [ ] Advance past a Phase 5 due date. Check stale forms, independent listings, invalid clocks and suppressed URLs against the recommendation, dashboard and exports.
 - [ ] Confirm loopback-only access, redacted invalid input errors, formula escaping, session cleanup and scoped deletion of multiple revisions. Review WAL, journal, downloads, backup expiry and restore procedures separately from logical deletion.
+
+### Release hardening checks
+
+Offline regression coverage includes cumulative reservations across retries and
+resumes, blocked discovery continuation, late pause and cancellation, worker
+startup failure, report deadlines, run membership, redaction, spreadsheet prefixes,
+linked backup paths and recovery after a failed upgrade. See the [measured offline
+timings](architecture.md#offline-measurements). These checks do not establish live readiness.
+
+Before operational use, complete the following in an approved private environment.
+
+- [ ] Restore a 0007 snapshot to a fresh path and verify 0008 counts, permissions,
+      schema, available disk space and retention before switching databases.
+- [ ] Exercise worker interruption and dashboard reruns. Confirm one writer,
+      no automatic restart, and no extra request until an explicit extension.
+- [ ] Compare History and exported run membership with database totals for
+      excluded employers, multi-location jobs, remote roles and deleted CVs.
+- [ ] Check loopback binding, sensitive export storage and suppressed links.
+- [ ] Only after separate authorization, validate provider free grants, retry
+      accounting, redirect permissions and outage behavior with controlled traffic.
+      Stop on any ambiguous charge. Validate CV accuracy privately with consent.

@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from jobegal.discovery.providers import now, retry_seconds
 from jobegal.discovery.strategies import host
 from jobegal.models import PublicRequest
+from jobegal.workflow import context
 
 LIMIT = 2_000_000
 TYPES = {
@@ -172,9 +173,13 @@ class PublicGateway:
         )
         if not robots:
             self.cached_at = cached.created_at if cached else None
+        if cached and not context.cache_enabled():
+            cached = None
+            self.cached_at = None
         if cached:
             return cached.media, cached.content
         for attempt in range(2):
+            context.before_request(db, "http")
             if (
                 db.scalar(
                     select(func.count())
@@ -203,6 +208,7 @@ class PublicGateway:
             ip = public_ip(await asyncio.wait_for(self.resolver(h), 5))
             # Pin the validated address while preserving Host and TLS identity.
             pinned = httpx.URL(url).copy_with(host=ip)
+            context.before_request(db, "http")
             record = PublicRequest(
                 run_id=self.run.id, host=h, cache_key=key, outcome="interrupted"
             )

@@ -54,6 +54,7 @@ def constraints(text, field, kind, provenance):
             keys = [("unknown", target.strip())]
         for scope, name in dict.fromkeys(keys):
             yield dict(
+                explicit_maximum=bool(m[1]),
                 scope=scope,
                 name=name,
                 minimum=lo,
@@ -100,6 +101,10 @@ def assess(candidate, rules, prefs, failures, uncertain):
                     + {"total": "total", "role": "relevant"}.get(scope, key)
                     + " experience"
                 )
+        elif hi is not None and actual > hi and rule.get("explicit_maximum"):
+            credit = 0
+            if required:
+                uncertain.append(f"Check mandatory upper bound for {key} experience")
         else:
             credit = 0.6 if hi is not None and actual > hi else 1
         checks.append(

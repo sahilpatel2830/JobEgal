@@ -40,6 +40,13 @@ def groups(text, structured, unresolved):
     if not names:
         return []
     if not any(s in ["(", ")"] for s in stream):
+        if (
+            "or" in stream
+            and "and" in stream
+            and stream.index("or") < stream.index("and")
+            and not re.search(r"\b(?:either|one of)\b", text, re.I)
+        ) or stream[-1] in ("or", "and"):
+            unresolved.append(text)
         # Natural requirement lists group adjacent alternatives.
         result = []
         for i, t in enumerate(stream):

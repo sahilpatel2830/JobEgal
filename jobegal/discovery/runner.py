@@ -1,10 +1,8 @@
 import asyncio
 import json
 import time
-from uuid import uuid4
 
 import httpx
-from filelock import FileLock
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +14,7 @@ from jobegal.models import (
     DirectoryProfile,
     ScanHistory,
 )
+from jobegal.workflow import context
 
 from .providers import Blocked, Gateway, now, relevant
 from .strategies import (
@@ -185,6 +184,7 @@ async def execute(gateway, state, deadline):
     db = gateway.db
     scan = gateway.scan
     while state["index"] < len(state["tasks"]):
+        context.checkpoint()
         if time.monotonic() >= deadline:
             return "paused"
         await asyncio.sleep(0)
@@ -309,7 +309,7 @@ async def run(
     engine = make_engine(settings)
     try:
         with (
-            FileLock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
+            context.lock(str(settings.jobegal_db.resolve()) + ".lock", timeout=0),
             Session(engine, expire_on_commit=False) as db,
         ):
             if mode == "quick" and not offline:
@@ -332,6 +332,7 @@ async def run(
                     )
                 )
             if mode == "resume":
+                context.guard_resume(db, run_id)
                 scan = db.scalar(
                     select(ScanHistory).filter_by(run_key=run_id, module="discovery")
                 )
@@ -367,7 +368,14 @@ async def run(
                                     profile_name=profile.name,
                                 ),
                             )
-                scan = ScanHistory(run_key=uuid4().hex, module="discovery")
+                ctx = context.active.get()
+                if ctx:
+                    state["tasks"] = [
+                        t
+                        for t in state["tasks"]
+                        if t["group"] in ctx.profile.strategies
+                    ]
+                scan = ScanHistory(run_key=context.scan_key(), module="discovery")
                 db.add(scan)
                 checkpoint(db, scan, state, "running")
             if not scan.finished_at:

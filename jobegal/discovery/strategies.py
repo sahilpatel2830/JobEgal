@@ -9,6 +9,7 @@ import tldextract
 from rapidfuzz import fuzz
 
 from jobegal.contracts import SearchProfile
+from jobegal.workflow.context import active
 
 PROFILE = SearchProfile(
     ("Ahmedabad", "Gandhinagar", "GIFT City", "Remote India"),
@@ -59,6 +60,8 @@ QUERIES = {
     ],
     "directory": [
         "GIDC industrial directory",
+        "GCCI business association membership directory",
+        "business park companies directory",
         "site:ifsca.gov.in registered entities",
         "site:startupindia.gov.in startups",
         "business association members",
@@ -89,15 +92,31 @@ QUERIES = {
 
 
 def plan(mode):
-    groups = list(QUERIES)
+    ctx = active.get()
+    queries = QUERIES.copy()
+    if ctx:
+        profile = ctx.profile
+        if profile.roles:
+            queries["search"] = [
+                f"{role} careers vacancies"
+                + (f" {profile.years} years" if profile.years is not None else "")
+                for role in profile.roles
+            ]
+        if profile.industries:
+            queries["enterprise"] = [
+                f"{i} engineering team" for i in profile.industries
+            ]
+    groups = list(queries)
     if mode == "quick":
         groups = ["IT", "directory", "search"]
     elif mode == "deep":
         groups.remove("employee")
-    templates = [QUERIES[g][:1] if mode == "quick" else QUERIES[g] for g in groups]
+    if ctx:
+        groups = [g for g in groups if g in profile.strategies]
+    templates = [queries[g][:1] if mode == "quick" else queries[g] for g in groups]
     for page in range(2 if mode == "maximum" else 1):
         for batch in zip_longest(*templates):
-            for place in PROFILE.locations:
+            for place in profile.places if ctx else PROFILE.locations:
                 for group, template in zip(groups, batch, strict=True):
                     if template is not None:
                         yield dict(
@@ -284,7 +303,14 @@ def leads(row, group, aliases=None):
             if re.search(r"(?<!\w)" + re.escape(s) + r"(?!\w)", evidence, re.I)
         ]
         location = next(
-            (p for p in PROFILE.locations if p.lower() in evidence.lower()), None
+            (
+                p
+                for p in (
+                    active.get().profile.places if active.get() else PROFILE.locations
+                )
+                if p and p.lower() in evidence.lower()
+            ),
+            None,
         )
         yield dict(
             name=" ".join(name.split()),

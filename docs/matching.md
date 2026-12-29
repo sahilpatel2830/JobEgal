@@ -133,7 +133,7 @@ mandatory and preferred technologies, minimum_score, weights and bands. Set mini
 base currency units with currency, salary_period (annual, monthly or hourly) and
 salary_basis (CTC, gross or take-home). For example, 9 LPA CTC corresponds to
 900000 INR annual CTC. Only a known ceiling on the same basis, currency and period
-can fail a threshold. No exchange rates, annualization or deductions are assumed.
+can fail a threshold. With annualize_salary enabled, monthly amounts are multiplied by twelve only for the same currency and compensation basis. The default keeps unequal periods incomparable. Hourly schedules, exchange rates and deductions are never inferred. Explicit upper experience limits and ambiguous alternatives can require review.
 Ambiguous or absent pay goes to review when a threshold is configured.
 
 | Component | Default | Interpretation |
@@ -194,7 +194,7 @@ and the existing quota and budget gates. Current results require all selected ve
 to have matching fingerprints. Content, preferences, taxonomy, membership and verification
 changes invalidate stale views. Bump the algorithm version in runner.py for scoring rule
 changes. Prior results remain available through history until deletion.
-The matching-v2 fingerprint requires a fresh manual scan after upgrading. Earlier
+The matching-v3 fingerprint requires a fresh manual scan after upgrading. Earlier
 assessments used a summary object for experience_evidence. New results use a list
 of independent checks. Review older imported profiles and correct scoped durations
 since a rescan does not rewrite immutable CV data.

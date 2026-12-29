@@ -324,3 +324,25 @@ class Assessment(Record):
     config: Mapped[str]
     coverage: Mapped[int]
     __table_args__ = (UniqueConstraint("revision_id", "requirement_id", "config"),)
+
+
+class Stage(Record):
+    __tablename__ = "workflow_stages"
+    parent_id: Mapped[int] = mapped_column(ForeignKey("scan_history.id"))
+    name: Mapped[str]
+    child_key: Mapped[str] = mapped_column(unique=True)
+    scan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("scan_history.id"), unique=True
+    )
+    status: Mapped[str] = mapped_column(index=True)
+    started: Mapped[datetime | None]
+    finished: Mapped[datetime | None]
+    summary: Mapped[str]
+    __table_args__ = (UniqueConstraint("parent_id", "name"),)
+
+
+class Tracking(Record):
+    __tablename__ = "personal_tracking"
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), unique=True)
+    state: Mapped[str] = mapped_column(index=True)
+    notes: Mapped[str]
